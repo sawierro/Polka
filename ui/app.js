@@ -17,29 +17,56 @@ $('open').onclick=()=>toggle(true);$('close').onclick=$('shade').onclick=()=>tog
 const enabled=()=>state.books.filter(b=>b.n);
 function picked(){return enabled().filter(b=>selected===null||selected.has(b.id))}
 
-let folders=[], active='', editing=false, ready=false;
+let folders=[],active='',branches=new Set(),excluded=new Set(),editing=false,ready=false;
 const current=()=>folders.find(f=>f.id===active);
+function descendants(roots){
+ const ids=new Set(roots),children=new Map();
+ for(const folder of folders){
+  if(!children.has(folder.parent))children.set(folder.parent,[]);
+  children.get(folder.parent).push(folder.id);
+ }
+ for(const id of ids)for(const child of children.get(id)||[])ids.add(child);
+ return ids;
+}
 function members(id){
- const folder=folders.find(f=>f.id===id);
- return folder ? folder.files.concat(folders.filter(f=>f.parent===id).flatMap(f=>members(f.id))) : [];
+ const ids=descendants([id]);
+ return folders.filter(f=>ids.has(f.id)).flatMap(f=>f.files);
 }
 function resolveFiles(files){
- return files.map(file=>typeof file==='string' ? state.books.find(b=>b.path===file)?.id??file : file);
+ const indexed=new Map(state.books.map(book=>[book.path,book.id]));
+ return files.map(file=>typeof file==='string' ? indexed.get(file)??file : file);
 }
 function projectIds(){
- const paths=new Set(resolveFiles(members(active)));
- return new Set(enabled().filter(b=>paths.has(b.id)).map(b=>b.id));
+ const ids=descendants(branches);
+ const members=new Set(resolveFiles(folders.filter(f=>ids.has(f.id)).flatMap(f=>f.files)));
+ return new Set(enabled().filter(b=>members.has(b.id)).map(b=>b.id));
+}
+function projectSelection(){
+ return new Set([...projectIds()].filter(id=>!excluded.has(id)));
+}
+function applyProjectScope(){
+ editing=false;
+ if(ready)persist();
+ setScope(branches.size?projectSelection():null,true);
 }
 function openFolder(id){
  if(busy||importing)return;
  active=id;
- editing=false;
- if(ready)persist();
- setScope(id?projectIds():null,true);
+ branches=new Set(id?[id]:[]);
+ excluded.clear();
+ applyProjectScope();
+}
+function toggleBranch(id,checked){
+ if(busy||importing||editing)return;
+ if(checked)branches.add(id);
+ else branches.delete(id);
+ if(!branches.has(active))active=branches.values().next().value||'';
+ if(!branches.size)excluded.clear();
+ applyProjectScope();
 }
 let saves=Promise.resolve();
 function persist(){
- const data=structuredClone({folders,active});
+ const data=structuredClone({folders,active,branches:[...branches],excluded:[...excluded]});
  saves=saves.then(()=>call('projects',data)).catch(e=>alert('Проекты не сохранены. '+e.message));
 }
 function createFolder(parent,files=[]){
@@ -64,23 +91,32 @@ function renderTree(){
  }
  function branch(parent,prefix){
   for(const f of folders.filter(x=>x.parent===parent)){
-   const button=action(tree,prefix+f.name+' · '+new Set(members(f.id)).size,()=>openFolder(f.id));
-   button.style.cssText='display:block;width:100%;text-align:left;overflow-wrap:anywhere';
-   if(active===f.id)button.style.fontWeight='bold';
+   const row=make('div','','projectBranch'),check=make('input');
+   check.type='checkbox';
+   check.checked=branches.has(f.id);
+   check.disabled=editing;
+   check.setAttribute('aria-label','Включить ветвь '+prefix+f.name+' в поиск');
+   check.onchange=()=>toggleBranch(f.id,check.checked);
+   row.append(check);
+   const name=action(row,prefix+f.name+' · '+new Set(members(f.id)).size,()=>openFolder(f.id));
+   if(active===f.id)name.setAttribute('aria-current','true');
+   tree.append(row);
    branch(f.id,prefix+'　↳ ');
   }
  }
  action(tree,'Вся библиотека',()=>openFolder(''));
+ if(folders.length)tree.append(make('small','Отметьте ветви для общего поиска. У каждой отмеченной ветви учитываются подпапки.'));
  branch('','');
  const folder=current();
  if(!folder)return;
  if(editing){
   actions.append(make('p','Отметьте книги библиотеки для этой папки'));
   action(actions,'Сохранить состав',()=>{
-   folder.files=picked().map(b=>b.id);
-   openFolder(active);
+   const indexed=new Set(enabled().map(b=>b.id));
+   folder.files=[...new Set([...resolveFiles(folder.files).filter(id=>!indexed.has(id)),...picked().map(b=>b.id)])];
+   applyProjectScope();
   });
-  action(actions,'Отмена',()=>openFolder(active));
+  action(actions,'Отмена',applyProjectScope);
  }else{
   action(actions,'＋ Подпапка',()=>createFolder(active));
   action(actions,'Выбрать из библиотеки',()=>{
@@ -90,25 +126,34 @@ function renderTree(){
   });
   action(actions,'Удалить папку',()=>{
    if(!confirm('Удалить «'+folder.name+'» со всеми подпапками? Книги останутся в библиотеке.'))return;
-   const remove=new Set([active]);
-   for(const f of folders)if(remove.has(f.parent))remove.add(f.id);
+   const remove=descendants([active]);
    folders=folders.filter(f=>!remove.has(f.id));
-   openFolder(folder.parent);
+   for(const id of remove)branches.delete(id);
+   active=branches.values().next().value||folder.parent;
+   if(active)branches.add(active);
+   if(!branches.size)excluded.clear();
+   applyProjectScope();
   });
  }
 }
 call('projects').then(data=>{
- folders=data.folders;
+ folders=Array.isArray(data.folders)?data.folders:[];
+ const valid=new Set(folders.map(f=>f.id));
+ branches=new Set((Array.isArray(data.branches)?data.branches:[data.active]).filter(id=>valid.has(id)));
+ active=branches.has(data.active)?data.active:branches.values().next().value||'';
+ excluded=new Set(Array.isArray(data.excluded)?data.excluded.filter(Number.isInteger):[]);
  ready=true;
- openFolder(data.active||'');
+ setScope(branches.size?projectSelection():null,true);
 }).catch(fail);
 function setScope(paths,opening=false){
  if(busy)return;
- if(!opening&&!editing&&active&&paths!==null&&[...paths].every(id=>projectIds().has(id))){
-  opening=true;
- }
- if(!opening&&!editing&&active){
-  active='';
+ if(!opening&&!editing&&branches.size){
+  if(paths===null)excluded.clear();
+  else for(const id of projectIds()){
+   if(paths.has(id))excluded.delete(id);
+   else excluded.add(id);
+  }
+  paths=projectSelection();
   persist();
  }
  selected=paths;
@@ -134,7 +179,9 @@ function selectBooks(books,yes){
 function renderScope(){
  const books=picked(),scope=$('scope');
  scope.replaceChildren();
- if(current()){
+ if(branches.size>1){
+  scope.append(make('strong','Ветви для поиска: '+folders.filter(f=>branches.has(f.id)).map(f=>f.name).join(' · ')));
+ }else if(current()){
   let names=[];
   for(let f=current();f;f=folders.find(x=>x.id===f.parent))names.unshift(f.name);
   scope.append(make('strong',names.join(' → ')));
@@ -152,7 +199,7 @@ function renderScope(){
   chip.onclick=()=>selectBooks([b],false);
   scope.append(chip);
  }
- const reset=make('button','Все файлы','resetScope');
+ const reset=make('button',branches.size?'Восстановить книги ветвей':'Все файлы','resetScope');
  reset.type='button';
  reset.onclick=()=>setScope(null);
  scope.append(reset);
@@ -162,7 +209,7 @@ function renderBooks(){
  renderTree();
  list.replaceChildren();
  const filter=$('filter').value.toLowerCase().trim();
- const visible=active&&!editing?projectIds():null;
+ const visible=branches.size&&!editing?projectIds():null;
  for(const b of state.books){
   if(visible&&!visible.has(b.id))continue;
   if(!b.path.toLowerCase().includes(filter))continue;
@@ -283,7 +330,7 @@ async function refresh(){
      display(result);
     }
    }
-   if(active&&!editing)selected=projectIds();
+   if(branches.size&&!editing)selected=projectSelection();
    else if(selected!==null)selected=new Set(picked().map(b=>b.id));
    renderBooks();
   }
@@ -479,7 +526,7 @@ $('search').onsubmit=async ev=>{
  busy=true;buttons();hint('Ищу в выбранных книгах…');$('go').textContent='Ищу…';
  try{
   if(editing||!picked().length)throw Error('Выберите источники для поиска');
-  let r=$('each').checked?await byBook(q,semantic):await call('search',{q,ids:selected===null?[]:picked().map(b=>b.id),semantic});
+  let r=$('each').checked?await byBook(q,semantic):await call('search',{q,ids:selected===null?[]:picked().map(b=>b.id),scoped:selected!==null,semantic});
   rememberSearch(r);
   display(r);
   if(synth&&r.items.length){
@@ -961,7 +1008,7 @@ function examPage(sheet){
   for(const topic of lines){
    if(session!==desk)return;
    status.textContent='Готовлю вопрос · '+topic;
-   const r=await call('search',{q:topic,ids:picked().map(b=>b.id),semantic:$('semantic').checked});
+   const r=await call('search',{q:topic,ids:picked().map(b=>b.id),scoped:true,semantic:$('semantic').checked});
    const source=r.items[0];
    if(!source){status.textContent='Нет материалов · '+topic;continue}
    const question=(await call('write',{action:'quiz',text:topic+'\n'+source.body})).text;

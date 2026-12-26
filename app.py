@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not q or len(q)>750:raise ValueError('Введи вопрос до 750 символов')
                 ids=d.get('ids',[])
                 if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
-                result=e.retrieval(q,ids,bool(d.get('semantic')))
+                result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True)
             elif self.path in ('/answer','/synthesis'):
                 import model_setup
                 model=model_setup.model_for('summary',d.get('strong'))

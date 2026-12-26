@@ -431,7 +431,10 @@ def is_reference_list(body):
         return True
     return False
 
-def retrieval(q,ids,semantic,limit=6):
+def retrieval(q,ids,semantic,limit=6,*,scoped=False):
+    if scoped and not ids:
+        return {'question':q,'items':[],'mode':'По словам',
+                'warning':'В подборке нет доступных книг.','answer':''}
     warn='';vec=[];mode='По словам'
     with database() as con:
         lex=lexical(con,q,ids)
@@ -460,17 +463,20 @@ def retrieval(q,ids,semantic,limit=6):
         for k in sorted(rank,key=rank.get,reverse=True):
             row=con.execute('SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature FROM chunks c JOIN books b ON b.id=c.book WHERE c.id=?',(k,)).fetchone()
             if not row:continue
-            item=dict(row)
-            if any(item['body']==a['body'] for a in items):continue
-            if any(a['book']==item['book'] and a['loc']==item['loc'] and (a['body'][-70:] in item['body'] or item['body'][-70:] in a['body']) for a in items):continue
-            bybook[item['book']]=bybook.get(item['book'],0)+1
-            if len(ids)!=1 and bybook[item['book']]>3 and len(items)>=3:continue
-            items.append(excerpts.complete(con,item))
+            item=excerpts.complete(con,dict(row))
+            book=item['book']
+            if any(a['book']==book and (a['body']==item['body'] or
+                (a['loc']==item['loc'] and (a['body'][-70:] in item['body'] or item['body'][-70:] in a['body'])))
+                for a in items):
+                continue
+            if len(ids)!=1 and bybook.get(book,0)>=3 and len(items)>=3:continue
+            bybook[book]=bybook.get(book,0)+1
+            items.append(item)
             if len(items)>=limit:break
     if items and not vec:
         terms=set(tokens(q))
         have=set(tokens(items[0]['body']+' '+items[0]['loc']+' '+items[0]['path']))
-        missing=[x for x in terms if not (set(alias.get(x,[x]))&have)]
+        missing=[x for x in terms if not ({x,*alias.get(x,[])}&have)]
         if len(terms)>=2 and len(missing)>len(terms)*.5:
             warn=(warn+' Слабое совпадение. Проверь, есть ли нужная тема в выбранных книгах.').strip()
     return {'question':q,'items':items,'mode':mode,'warning':warn,'answer':''}

@@ -168,3 +168,7 @@ input[type=checkbox]{accent-color:#097fe8}
 #modelSetup label,#modelSetup h3,#modelSetup details{display:block;margin:10px 0 4px}
 #modelSetup input,#modelSetup select{display:block;width:100%}
 #modelRecommendations{margin-bottom:10px}
+
+.projectBranch{display:flex;align-items:center;gap:6px}
+.projectBranch button{text-align:left;overflow-wrap:anywhere;flex:1}
+.projectBranch button[aria-current]{font-weight:700}
