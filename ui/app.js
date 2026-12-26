@@ -536,7 +536,6 @@ $('digest').onclick=async()=>{
  $('digestInfo').textContent=detail==='full'?'Собираю главу из источников…':'Выделяю главные тезисы…';
  try{
   const data=await cloudRun('synthesis',{result:{question:r.question,items:r.items},detail,strong});
-  if(!data){showDigest(r);return}
   if(r.saved){
    delete r.saved;
    $('pin').textContent='Сохранить копию';
@@ -563,7 +562,8 @@ $('search').onsubmit=async ev=>{
    try{
     const strong=$('strongModel').checked;
     const data=await cloudRun('answer',{result:r,strong});
-    if(data){r.answer=data.answer;r.answerModel=data.model}
+    r.answer=data.answer;
+    r.answerModel=data.model;
    }
    catch(e){r.warning=(r.warning+' '+e.message).trim()}
    if(result===r)display(r)
@@ -954,7 +954,6 @@ function tutorPage(sheet){
    const sources=items.slice(0,2);
    const answer=await cloudRun('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
     glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body),items:sources},provider);
-   if(!answer){status.textContent='';return}
    session.turns.push({...answer,question,sources,model:answer.model||model.value});
    session.question='';
    saveDesk();
@@ -1255,7 +1254,6 @@ async function openSelectionAction(obsidian){
   if(!obsidian){
    const response=await cloudRun('explain',action);
    if(!current())return;
-   if(!response){selectionDialog.close();return}
    status.textContent=[response.model,response.context_expanded?'Контекст расширен':'',response.warning]
     .filter(Boolean).join(' · ');
    $('explanation').textContent=response.text;

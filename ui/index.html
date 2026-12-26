@@ -86,7 +86,7 @@
 <p>Локальная модель отвечает на русском по четырём наиболее релевантным фрагментам. Нажми номер ссылки, чтобы перейти к источнику. Инструкция по установке в README.md.</p>
 <button id="refresh">Проверить модели</button> <button id="openModelSetup" type="button">Подбор моделей</button></div>
 <div class="section"><h3>Облачные модели</h3>
-<p>Выберите, какие задачи выполнять в официальных CLI. Материалы отправляются после предпросмотра.</p>
+<p>Выберите, какие задачи выполнять через официальный CLI провайдера.</p>
 <button id="openCloudSettings" type="button">Настроить облачные модели</button>
 </div>
 <div class="section"><h3>Перевод</h3>
@@ -183,30 +183,22 @@
 </dialog>
 <dialog id="cloudSettings" aria-labelledby="cloudSettingsTitle">
 <div class="dialogtop"><h2 id="cloudSettingsTitle">Облачные модели</h2><button id="cloudSettingsClose" type="button" aria-label="Закрыть">×</button></div>
-<p>Войдите в аккаунт в официальном CLI на компьютере, где работает Полка. Доступ и лимиты определяет провайдер.</p>
+<p>Войдите в аккаунт в официальном CLI. При запуске задачи её запрос и контекст автоматически отправляются выбранному провайдеру.</p>
 <div id="cloudChoices"></div>
 <div id="cloudClients"></div>
+<details id="cloudAttachments">
+ <summary>Приложения к следующему запросу</summary>
+ <label for="cloudAttachmentTask">Задача</label>
+ <select id="cloudAttachmentTask"></select>
+ <label for="cloudBooks">Книги из библиотеки</label>
+ <select id="cloudBooks" multiple size="4"></select>
+ <label for="cloudFiles">Файлы</label>
+ <input id="cloudFiles" type="file" multiple>
+ <p id="cloudFileHelp"></p>
+ <p id="cloudQueuedFiles" role="status" hidden></p>
+ <button id="cloudClearAttachments" type="button">Убрать приложения</button>
+</details>
 <p id="cloudSettingsStatus" role="status"></p>
 <button id="cloudSettingsSave" type="button" class="primary">Сохранить</button>
-</dialog>
-<dialog id="cloudSendDialog" aria-labelledby="cloudSendTitle">
-<div class="dialogtop"><h2 id="cloudSendTitle">Запрос в облако</h2><button id="cloudSendClose" type="button" aria-label="Закрыть">×</button></div>
-<p id="cloudRecipient"></p>
-<div id="cloudAttachments">
- <label for="cloudBooks">Книги из библиотеки (необязательно)</label>
- <select id="cloudBooks" multiple size="4"></select>
- <label for="cloudFiles">Файлы (необязательно)</label>
- <input id="cloudFiles" type="file" multiple accept=".txt,.md,.markdown,.rst,.csv,.tsv,.json,.yaml,.yml">
- <p id="cloudFileHelp">Из книг извлекается текст на этом компьютере.</p>
- <button id="cloudPrepare" type="button" class="primary">Показать, что будет отправлено</button>
-</div>
-<div id="cloudReview" hidden>
- <p id="cloudFileList"></p>
- <label for="cloudPrompt">Запрос и материалы для отправки</label>
- <textarea id="cloudPrompt" rows="12" readonly></textarea>
- <button id="cloudBack" type="button">Изменить приложения</button>
- <button id="cloudSend" type="button" class="primary">Отправить</button>
-</div>
-<p id="cloudSendStatus" role="status"></p>
 </dialog>
 <div id="originalTip" role="tooltip" hidden></div></body></html>

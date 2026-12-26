@@ -10,7 +10,7 @@ import cloud_cli as cli
 import engine
 
 
-class CloudDraftTests(unittest.TestCase):
+class CloudDispatchTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -23,57 +23,76 @@ class CloudDraftTests(unittest.TestCase):
         (books/"Public.txt").write_text("Искомый термин и пример.",encoding="utf-8")
         (books/"Other.txt").write_text("Содержимое другой книги.",encoding="utf-8")
         engine.index()
-        self.drafts = cli.Drafts()
+        self.dispatcher = cli.Dispatcher()
 
-    def prepare(self, **extra):
-        data = {"route":"explain","provider":"codex","data":{"text":"Выделение","before":"@/private/book"}}
+    def configured(self, **choices):
+        cli.save_preferences({"providers":{"summary":"local","explain":"local","tutor":"local",**choices}})
+
+    def run_cloud(self, **extra):
+        data = {"action":"run","route":"explain","provider":"codex","data":{"text":"Выделение","before":"@/private/book"}}
         with patch.object(cli,"command_prefix",return_value=["codex"]):
-            return self.drafts.prepare({**data,**extra})
+            return cli.handle(self.dispatcher,{**data,**extra})
 
-    def test_only_confirmed_snapshot_goes_to_cli(self):
+    def test_selected_model_runs_directly_with_only_requested_context(self):
+        self.configured(explain="codex")
         book = next(x for x in engine.inventory()["books"] if x["path"]=="Public.txt")
         with patch.object(cli,"invoke",return_value="Ответ") as invoke:
-            snapshot = self.prepare(books=[{"id":book["id"],"signature":book["signature"]}])
-            invoke.assert_not_called()
-            self.assertIn("Искомый термин",snapshot["prompt"])
-            self.assertNotIn("Содержимое другой книги",snapshot["prompt"])
-            self.assertIn(r"\u0040/private/book",snapshot["prompt"])
-            self.assertEqual(self.drafts.send(snapshot["token"])["text"],"Ответ")
-            invoke.assert_called_once_with("codex",snapshot["prompt"],())
-            with self.assertRaisesRegex(ValueError,"Предпросмотр устарел"):
-                self.drafts.send(snapshot["token"])
+            result = self.run_cloud(books=[{"id":book["id"],"signature":book["signature"]}])
+            self.assertEqual(result["text"],"Ответ")
+            invoke.assert_called_once()
+            provider,prompt,files = invoke.call_args.args
+            self.assertEqual(provider,"codex")
+            self.assertIn("Искомый термин",prompt)
+            self.assertNotIn("Содержимое другой книги",prompt)
+            self.assertIn(r"\u0040/private/book",prompt)
+            self.assertEqual(files,())
 
-    def test_cancellation_consumes_token_without_invoking_provider(self):
-        snapshot = self.prepare()
-        self.drafts.discard(snapshot["token"])
+    def test_local_or_changed_provider_cannot_send(self):
         with patch.object(cli,"invoke") as invoke:
-            with self.assertRaisesRegex(ValueError,"Предпросмотр устарел"):
-                self.drafts.send(snapshot["token"])
+            with self.assertRaisesRegex(ValueError,"Провайдер этой задачи изменился"):
+                self.run_cloud()
+            self.configured(explain="claude")
+            with self.assertRaisesRegex(ValueError,"Провайдер этой задачи изменился"):
+                self.run_cloud()
+            invoke.assert_not_called()
+
+    def test_changed_provider_during_attachment_read_cannot_send(self):
+        self.configured(explain="codex")
+        def changed(*args):
+            self.configured(explain="claude")
+            return [],()
+        with patch.object(cli,"attachments",side_effect=changed),patch.object(cli,"invoke") as invoke:
+            with self.assertRaisesRegex(ValueError,"Провайдер этой задачи изменился"):
+                self.run_cloud()
             invoke.assert_not_called()
 
     def test_rejects_modified_source_context(self):
+        self.configured(summary="codex")
         item=engine.retrieval("термин",[],False)["items"][0]
-        self.prepare(route="answer",data={"result":{"question":"термин","items":[item]}})
-        with self.assertRaisesRegex(ValueError,"Источник изменён"):
-            self.prepare(route="answer",data={"result":{"question":"термин","items":[{**item,"body":"Подмена"}]}})
+        with patch.object(cli,"invoke") as invoke:
+            with self.assertRaisesRegex(ValueError,"Источник изменён"):
+                self.run_cloud(route="answer",data={"result":{"question":"термин","items":[{**item,"body":"Подмена"}]}})
+            invoke.assert_not_called()
 
-    def test_limit_references_to_prepared_passages(self):
+    def test_limit_references_to_supplied_passages(self):
+        self.configured(summary="codex")
         item=engine.retrieval("термин",[],False)["items"][0]
-        snapshot=self.prepare(route="synthesis",data={"result":{"question":"термин","items":[item]},"detail":"full"})
         with patch.object(cli,"invoke",return_value="Тезис [1], сравнение [2]."):
-            self.assertEqual(self.drafts.send(snapshot["token"])["answer"],r"Тезис [1], сравнение \[2].")
+            result=self.run_cloud(route="synthesis",data={"result":{"question":"термин","items":[item]},"detail":"full"})
+            self.assertEqual(result["answer"],r"Тезис [1], сравнение \[2].")
 
     def test_native_attachments_are_provider_specific_and_exact(self):
         source=b"%PDF-1.7\nSynthetic fixture"
         file={"name":"Test.pdf","base64":base64.b64encode(source).decode("ascii")}
+        self.configured(explain="codex")
         with self.assertRaisesRegex(ValueError,"не принимает оригинал"):
-            self.prepare(files=[file])
-        snapshot=self.prepare(provider="claude",files=[file])
-        self.assertIn("Test.pdf",snapshot["prompt"])
-        self.assertNotIn(file["base64"],snapshot["prompt"])
+            self.run_cloud(files=[file])
+        self.configured(explain="claude")
         with patch.object(cli,"invoke",return_value="Ответ") as invoke:
-            self.drafts.send(snapshot["token"])
-        originals=invoke.call_args.args[2]
+            self.run_cloud(provider="claude",files=[file])
+        _,prompt,originals=invoke.call_args.args
+        self.assertIn("Test.pdf",prompt)
+        self.assertNotIn(file["base64"],prompt)
         self.assertEqual(originals[0].content,source)
         self.assertEqual(originals[0].mime,"application/pdf")
 

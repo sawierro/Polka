@@ -6,12 +6,10 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import subprocess
 import tempfile
 import threading
-import time
 import tomllib
 
 import engine
@@ -269,69 +267,39 @@ def make_prompt(route,data,files,originals=()):
     return prompt,citations
 
 
-@dataclass(frozen=True)
-class Draft:
-    provider: str
-    route: str
-    prompt: str
-    citations: int | None
-    originals: tuple[Attachment, ...]
-    question: str
-    expires: float
-
-
-class Drafts:
+class Dispatcher:
     def __init__(self):
-        self.items = {}
-        self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(2)
 
-    def prepare(self, data):
+    def run(self, data):
         route = data.get("route")
         key = data.get("provider")
         if not isinstance(route,str) or route not in ROUTES or not isinstance(key,str) or key not in PROVIDERS:
             raise ValueError("Выберите задачу и облачного провайдера.")
-        provider = PROVIDERS[key]
-        if command_prefix(provider) is None:
-            raise ValueError(f"Клиент {provider.cli} не найден в PATH. Установите официальный CLI и выполните «{provider.login}».")
-        document = data["data"]
-        files,originals = attachments(data,provider)
-        prompt,citations = make_prompt(route,document,files,originals)
-        now = time.monotonic()
-        token = secrets.token_urlsafe(24)
-        with self.lock:
-            self.items = {k:v for k,v in self.items.items() if v.expires>now}
-            while len(self.items)>=8 or sum(len(f.content) for d in self.items.values() for f in d.originals
-                                           )+sum(len(f.content) for f in originals)>24<<20:
-                self.items.pop(next(iter(self.items)))
-            self.items[token] = Draft(key,route,prompt,citations,originals,document.get("question",""),now+600)
-        manifest = [{"name":f["имя"],"characters":len(f["текст"])} for f in files]
-        manifest.extend({"name":f.name,"bytes":len(f.content),"mime":f.mime} for f in originals)
-        return {"token":token,"provider":provider.label,"prompt":prompt,"files":manifest}
-
-    def discard(self, token):
-        with self.lock:
-            self.items.pop(text(token,100),None)
-
-    def send(self, token):
+        if preferences()[ROUTES[route]] != key:
+            raise ValueError("Провайдер этой задачи изменился. Повторите действие.")
         if not self.slots.acquire(blocking=False):
             raise ValueError("Уже выполняются два облачных запроса. Дождитесь ответа.")
         try:
-            with self.lock:
-                draft = self.items.pop(text(token,100),None)
-            if draft is None or draft.expires<=time.monotonic():
-                raise ValueError("Предпросмотр устарел. Подготовьте запрос заново.")
-            answer = invoke(draft.provider,draft.prompt,draft.originals)
-            model = PROVIDERS[draft.provider].label
-            if draft.citations is not None:
-                # Keep bracketed numbers outside the supplied set visible as plain text.
+            provider = PROVIDERS[key]
+            if command_prefix(provider) is None:
+                raise ValueError(f"Клиент {provider.cli} не найден в PATH. Установите официальный CLI и выполните «{provider.login}».")
+            document = data["data"]
+            files,originals = attachments(data,provider)
+            prompt,citations = make_prompt(route,document,files,originals)
+            # Provider settings can change while a large attachment is being extracted.
+            if preferences()[ROUTES[route]] != key:
+                raise ValueError("Провайдер этой задачи изменился. Повторите действие.")
+            answer = invoke(key,prompt,originals)
+            if citations is not None:
+                # Keep unsupported source numbers visible as plain text.
                 answer = re.sub(r"(?<!\\)\[(\d+)\]",
-                    lambda match: match[0] if 1<=int(match[1])<=draft.citations else "\\"+match[0],answer)
-            if draft.route in ("answer","synthesis"):
-                return {"answer":answer,"model":model}
-            if draft.route=="tutor":
-                return {"text":answer,"input":draft.question,"output":answer,"model":model,"warnings":[]}
-            return {"text":answer,"model":model}
+                    lambda match: match[0] if 1<=int(match[1])<=citations else "\\"+match[0],answer)
+            if route in ("answer","synthesis"):
+                return {"answer":answer,"model":provider.label}
+            if route=="tutor":
+                return {"text":answer,"input":document["question"],"output":answer,"model":provider.label,"warnings":[]}
+            return {"text":answer,"model":provider.label}
         finally:
             self.slots.release()
 
@@ -507,17 +475,12 @@ def invoke(key,prompt,originals=()):
     return answer.strip()
 
 
-def handle(drafts,data):
+def handle(dispatcher,data):
     action = data.get("action","settings")
     if action=="settings":
         return settings()
     if action=="save":
         return {"selected":save_preferences(data)}
-    if action=="prepare":
-        return drafts.prepare(data)
-    if action=="send":
-        return drafts.send(data.get("token"))
-    if action=="discard":
-        drafts.discard(data.get("token"))
-        return {"ok":True}
+    if action=="run":
+        return dispatcher.run(data)
     raise ValueError("Неизвестная облачная команда.")

@@ -226,9 +226,8 @@ input[type=checkbox]{accent-color:#097fe8}
  #readerClose{order:-1;margin-left:0}
 }
 
-#cloudChoices label,#cloudSendDialog label{display:block;margin:10px 0 4px}
-#cloudChoices select,#cloudBooks,#cloudPrompt{box-sizing:border-box;width:100%;margin-bottom:8px}
+#cloudChoices label,#cloudAttachments label{display:block;margin:10px 0 4px}
+#cloudChoices select,#cloudAttachmentTask,#cloudBooks{box-sizing:border-box;width:100%;margin-bottom:8px}
 #cloudClients p{overflow-wrap:anywhere}
-#cloudSendDialog{max-width:680px}
+
 #cloudBooks{font-size:13px}
-#cloudPrompt{white-space:pre-wrap;min-height:180px}

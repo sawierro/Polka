@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(n))
             if self.path=='/cloud':
                 import cloud_cli
-                result=cloud_cli.handle(self.server.cloud_drafts,d)
+                result=cloud_cli.handle(self.server.cloud_dispatcher,d)
             elif self.path=='/tutor-query':
                 import study
                 result={'text':study.translate(d['question'],'English',d.get('glossary',''))}
@@ -211,7 +211,7 @@ def server():
     http=LibraryServer(('127.0.0.1',0),Handler)
     http.host='127.0.0.1:'+str(http.server_port)
     http.key=secrets.token_urlsafe(32);http.tickets={}
-    http.cloud_drafts=cloud_cli.Drafts()
+    http.cloud_dispatcher=cloud_cli.Dispatcher()
     return http
 
 def main():

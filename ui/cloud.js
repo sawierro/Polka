@@ -1,10 +1,12 @@
 'use strict';
 
 (() => {
- const settingsDialog=$('cloudSettings'),sendDialog=$('cloudSendDialog');
+ const dialog=$('cloudSettings');
  const textExtensions=['.txt','.md','.markdown','.rst','.csv','.tsv','.json','.yaml','.yml'];
  const cloudRoutes={answer:'summary',synthesis:'summary',explain:'explain',tutor:'tutor'};
- let settings,loading,active=null;
+ const attachmentRoutes={answer:'Ответ по книгам',synthesis:'Саммари',explain:'Объяснение',tutor:'Репетитор'};
+ const queued=new Map();
+ let settings,loading,editing;
 
  function load(force=false){
   if(loading)return loading;
@@ -13,14 +15,60 @@
   return loading;
  }
 
- window.cloudProvider=async(route)=>{
-  try{return (await load()).selected[cloudRoutes[route]]||'local'}
-  catch(error){
-   // A previous choice is not silently overridden after an error.
-   if(settings)return settings.selected[cloudRoutes[route]]||'local';
-   throw error;
-  }
- };
+ window.cloudProvider=async(route)=>(await load()).selected[cloudRoutes[route]]||'local';
+
+ function makePickerOptions(){
+  const task=$('cloudAttachmentTask');
+  const current=task.value;
+  task.replaceChildren(...Object.entries(attachmentRoutes).map(([id,title])=>new Option(title,id)));
+  if(attachmentRoutes[current])task.value=current;
+  $('cloudBooks').replaceChildren(...state.books.filter(book=>book.signature).map(book=>{
+   const option=new Option(book.path,book.id);
+   option.dataset.signature=book.signature;
+   return option;
+  }));
+ }
+
+ function showAttachments(){
+  const task=$('cloudAttachmentTask').value;
+  const provider=$('cloudChoice-'+cloudRoutes[task]).value;
+  const client=settings.providers[provider];
+  const pending=editing.get(task);
+  const same=pending?.provider===provider;
+  const selected=new Set(same?pending.books.map(book=>book.id):[]);
+  const binary=client?.binary||[];
+  const books=$('cloudBooks'),files=$('cloudFiles');
+  books.disabled=!client||!books.options.length;
+  for(const option of books.options)option.selected=selected.has(Number(option.value));
+  files.value='';
+  files.disabled=!client;
+  files.accept=[...textExtensions,...binary].join(',');
+  $('cloudFileHelp').textContent=client?
+   'Книги передаются как текст. '+(binary.length?'Можно также выбрать оригиналы '+binary.join(', ')+'.':'Можно выбрать отдельные текстовые файлы.'):
+   'Сначала выберите облачного провайдера для этой задачи.';
+  showQueuedFiles();
+ }
+
+ function showQueuedFiles(){
+  const task=$('cloudAttachmentTask').value;
+  const pending=editing.get(task);
+  const info=$('cloudQueuedFiles');
+  const files=(pending?.files||[]).map(file=>file.name);
+  info.textContent=files.join(', ');
+  info.hidden=!files.length;
+  $('cloudClearAttachments').disabled=!(files.length||pending?.books.length);
+ }
+
+ function editAttachments(editFiles=false){
+  const task=$('cloudAttachmentTask').value;
+  const provider=$('cloudChoice-'+cloudRoutes[task]).value;
+  const books=Array.from($('cloudBooks').selectedOptions,
+   option=>({id:Number(option.value),signature:option.dataset.signature}));
+  const current=editing.get(task);
+  const files=editFiles?[...$('cloudFiles').files]:(current?.provider===provider?current.files:[]);
+  editing.set(task,{provider,books,files});
+  showQueuedFiles();
+ }
 
  function renderSettings(config){
   const choices=$('cloudChoices'),clients=$('cloudClients');
@@ -31,11 +79,17 @@
    select.id='cloudChoice-'+task;
    const label=make('label',title);
    label.htmlFor=select.id;
-   select.add(new Option('Локально', 'local'));
+   select.add(new Option('Локально','local'));
    for(const [key,provider] of Object.entries(config.providers)){
     select.add(new Option(provider.label+(provider.installed?'':' · CLI не найден'),key));
    }
    select.value=config.selected[task]||'local';
+   select.onchange=()=>{
+    for(const route of editing.keys()){
+     if(cloudRoutes[route]===task&&editing.get(route).provider!==select.value)editing.delete(route);
+    }
+    if(cloudRoutes[$('cloudAttachmentTask').value]===task)showAttachments();
+   };
    choices.append(label,select);
   }
   for(const provider of Object.values(config.providers)){
@@ -48,133 +102,74 @@
     make('code',provider.login));
    clients.append(row);
   }
+  editing=new Map(queued);
+  makePickerOptions();
+  showAttachments();
  }
 
  $('openCloudSettings').onclick=async()=>{
   $('settings').close();
   $('cloudSettingsStatus').textContent='Проверяю установленные CLI…';
   $('cloudSettingsSave').disabled=true;
-  settingsDialog.showModal();
+  $('cloudAttachments').hidden=true;
+  dialog.showModal();
   try{
    renderSettings(await load(true));
+   $('cloudAttachments').hidden=false;
    $('cloudSettingsStatus').textContent='';
    $('cloudSettingsSave').disabled=false;
   }catch(error){$('cloudSettingsStatus').textContent=error.message}
  };
- $('cloudSettingsClose').onclick=()=>settingsDialog.close();
+ $('cloudSettingsClose').onclick=()=>dialog.close();
+ $('cloudAttachmentTask').onchange=showAttachments;
+ $('cloudBooks').onchange=()=>editAttachments();
+ $('cloudFiles').onchange=()=>editAttachments(true);
+ $('cloudClearAttachments').onclick=()=>{
+  editing.delete($('cloudAttachmentTask').value);
+  showAttachments();
+ };
  $('cloudSettingsSave').onclick=async()=>{
-  if(!settings)return;
   const providers=Object.fromEntries(Object.keys(settings.tasks).map(task=>[task,$('cloudChoice-'+task).value]));
   $('cloudSettingsSave').disabled=true;
   try{
+   for(const [task,pending] of editing){
+    if(pending.provider===providers[cloudRoutes[task]]&&pending.books.length+pending.files.length>6)throw Error('Для одной задачи можно выбрать до 6 приложений.');
+   }
    settings.selected=(await call('cloud',{action:'save',providers})).selected;
-   settingsDialog.close();
+   queued.clear();
+   for(const [task,pending] of editing){
+    if(pending.provider===providers[cloudRoutes[task]]&&(pending.books.length||pending.files.length))queued.set(task,pending);
+   }
+   dialog.close();
   }catch(error){$('cloudSettingsStatus').textContent=error.message}
   finally{$('cloudSettingsSave').disabled=false}
  };
 
- function resetReview(){
-  $('cloudAttachments').hidden=false;
-  $('cloudReview').hidden=true;
-  $('cloudSendStatus').textContent='';
-  $('cloudPrompt').value='';
+ async function readFiles(files,provider){
+  const suffix=file=>file.name.slice(Math.max(0,file.name.lastIndexOf('.'))).toLowerCase();
+  const isBinary=file=>(provider.binary||[]).includes(suffix(file));
+  if(files.filter(isBinary).reduce((total,file)=>total+file.size,0)>8*1024*1024)throw Error('Оригиналы должны занимать не более 8 МБ.');
+  if(files.filter(file=>!isBinary(file)).reduce((total,file)=>total+file.size,0)>130000)throw Error('Уменьшите суммарный размер текстовых файлов до 130 КБ.');
+  return Promise.all(files.map(async file=>{
+   if(!isBinary(file))return {name:file.name,text:await file.text()};
+   const base64=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',',2)[1]);
+    reader.onerror=()=>reject(Error('Не удалось прочитать файл '+file.name));
+    reader.readAsDataURL(file);
+   });
+   return {name:file.name,base64};
+  }));
  }
- function discard(job){
-  if(job?.token){
-   call('cloud',{action:'discard',token:job.token}).catch(()=>{});
-   job.token=null;
+
+ async function runCloud(route,key,data,attachments={}){
+  try{return await call('cloud',{action:'run',route,provider:key,data,...attachments})}
+  catch(error){
+   // Reload the saved provider on the next action if another tab changed it.
+   settings=null;
+   throw error;
   }
  }
- function closeJob(){
-  if(!active?.sending)sendDialog.close();
- }
- $('cloudSendClose').onclick=closeJob;
- sendDialog.addEventListener('cancel',event=>{
-  if(active?.sending)event.preventDefault();
- });
- sendDialog.addEventListener('close',()=>{
-  if(sendDialog.open)return;
-  const job=active;
-  active=null;
-  discard(job);
-  $('cloudPrompt').value='';
-  $('cloudBooks').replaceChildren();
-  $('cloudFiles').value='';
-  if(job)job.resolve(null);
- });
- $('cloudBack').onclick=()=>{
-  discard(active);
-  resetReview();
- };
- $('cloudPrepare').onclick=async()=>{
-  const job=active;
-  if(!job)return;
-  const control=$('cloudPrepare');
-  control.disabled=true;
-  const status=$('cloudSendStatus');
-  status.textContent='Готовлю предпросмотр на этом компьютере…';
-  try{
-   const books=Array.from($('cloudBooks').selectedOptions,
-    option=>({id:Number(option.value),signature:option.dataset.signature}));
-   const selected=Array.from($('cloudFiles').files);
-   if(books.length+selected.length>6)throw Error('Выберите не более 6 приложений.');
-   const suffix=file=>file.name.slice(Math.max(0,file.name.lastIndexOf('.'))).toLowerCase();
-   const isBinary=file=>job.binary.includes(suffix(file));
-   if(selected.filter(isBinary).reduce((total,file)=>total+file.size,0)>8*1024*1024)throw Error('Оригиналы должны занимать не более 8 МБ.');
-   if(selected.filter(file=>!isBinary(file)).reduce((total,file)=>total+file.size,0)>130000)throw Error('Уменьшите суммарный размер текстовых файлов до 130 КБ.');
-   const files=await Promise.all(selected.map(async file=>{
-    if(!isBinary(file))return {name:file.name,text:await file.text()};
-    const base64=await new Promise((resolve,reject)=>{
-     const reader=new FileReader();
-     reader.onload=()=>resolve(String(reader.result).split(',',2)[1]);
-     reader.onerror=()=>reject(Error('Не удалось прочитать файл '+file.name));
-     reader.readAsDataURL(file);
-    });
-    return {name:file.name,base64};
-   }));
-   if(active!==job)return;
-   const prepared=await call('cloud',{action:'prepare',route:job.route,provider:job.provider,data:job.data,books,files});
-   if(active!==job){
-    call('cloud',{action:'discard',token:prepared.token}).catch(()=>{});
-    return;
-   }
-   job.token=prepared.token;
-   $('cloudPrompt').value=prepared.prompt;
-   $('cloudFileList').textContent=prepared.files.length?
-    'Приложения: '+prepared.files.map(f=>f.name+' ('+(f.bytes===undefined?f.characters+' симв.':f.bytes.toLocaleString('ru')+' байт оригинала')+')').join(', '):'';
-   $('cloudSend').textContent='Отправить в '+prepared.provider;
-   $('cloudAttachments').hidden=true;
-   $('cloudReview').hidden=false;
-   status.textContent='';
-   $('cloudPrompt').focus();
-  }catch(error){if(active===job)status.textContent=error.message}
-  finally{control.disabled=false}
- };
- $('cloudSend').onclick=async()=>{
-  const job=active;
-  if(!job?.token||job.sending)return;
-  job.sending=true;
-  const token=job.token;
-  job.token=null;
-  for(const id of ['cloudSend','cloudBack','cloudSendClose'])$(id).disabled=true;
-  const status=$('cloudSendStatus');
-  status.textContent='Жду ответ официального CLI…';
-  try{
-   const result=await call('cloud',{action:'send',token});
-   if(active!==job)return;
-   active=null;
-   sendDialog.close();
-   job.resolve(result);
-  }catch(error){
-   if(active===job){
-    resetReview();
-    status.textContent=error.message;
-   }
-  }finally{
-   job.sending=false;
-   for(const id of ['cloudSend','cloudBack','cloudSendClose'])$(id).disabled=false;
-  }
- };
 
  window.cloudRun=async(route,data,selected)=>{
   const key=selected||await cloudProvider(route);
@@ -183,24 +178,18 @@
    const {items,...local}=data;
    return call(route,local);
   }
-  const provider=(await load()).providers[key];
+  let provider=(await load()).providers[key];
+  if(!provider?.installed)provider=(await load(true)).providers[key];
   if(!provider?.installed)throw Error('Клиент '+(provider?.cli||key)+' не найден. Установите CLI и выполните «'+provider?.login+'».');
-  if(active)throw Error('Закройте предыдущий облачный запрос.');
-  return new Promise(resolve=>{
-   active={route,provider:key,data,resolve,sending:false,binary:provider.binary||[]};
-   resetReview();
-   $('cloudRecipient').textContent='Получатель: '+provider.label+'. Используется вход в этом CLI. Клиент может сохранять свою историю.';
-   $('cloudBooks').replaceChildren(...state.books.filter(book=>book.signature).map(book=>{
-    const option=new Option(book.path,book.id);
-    option.dataset.signature=book.signature;
-    return option;
-   }));
-   $('cloudBooks').disabled=!$('cloudBooks').options.length;
-   $('cloudFiles').value='';
-   $('cloudFiles').accept=[...textExtensions,...active.binary].join(',');
-   $('cloudFileHelp').textContent='Книги из библиотеки передаются как извлечённый текст. '+(
-    active.binary.length?'Оригиналы '+active.binary.join(', ')+' можно приложить отдельно.':'Можно приложить отдельные текстовые файлы.');
-   sendDialog.showModal();
-  });
+  const pending=queued.get(route);
+  if(!pending||pending.provider!==key)return runCloud(route,key,data);
+  queued.delete(route);
+  let files;
+  try{files=await readFiles(pending.files,provider)}
+  catch(error){
+   if(!queued.has(route))queued.set(route,pending);
+   throw error;
+  }
+  return runCloud(route,key,data,{books:pending.books,files});
  };
 })();
