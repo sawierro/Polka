@@ -134,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/topics':
                 import offline
                 result={'topics':list(offline.glossary()),'chrome':getattr(self.server,'chrome',False)}
+            elif self.path=='/model-setup':
+                import model_setup
+                result=model_setup.configure(d)
             elif self.path=='/models':
                 import study
                 result={'models':list(e.models()),'embed':e.EMBED,'chat':e.CHAT,'strong':e.STRONG}
@@ -148,13 +151,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
                 result=e.retrieval(q,ids,bool(d.get('semantic')))
             elif self.path in ('/answer','/synthesis'):
-                model=e.STRONG if d.get('strong') is True else e.CHAT
+                import model_setup
+                model=model_setup.model_for('summary',d.get('strong'))
                 if self.path=='/answer':
                     answer,used_model=e.answer_with_model(d['result'],model)
                     result={'answer':answer,'model':used_model}
                 else:
                     import synthesis
-                    result={'answer':synthesis.compose(d['result'],model,d['detail'])}
+                    result={'answer':synthesis.compose(d['result'],model,d['detail']),'model':model}
             elif self.path=='/save':result={'id':e.save(d['result'])}
             elif self.path=='/note':result=e.note(int(d['id']))
             elif self.path=='/delete':

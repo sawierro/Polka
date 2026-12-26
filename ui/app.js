@@ -446,14 +446,14 @@ $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
  const r=result,detail=$('detail').value,strong=$('strongModel').checked;
  busy=true;buttons();
- $('digestInfo').textContent='Читаю все фрагменты · '+(strong?'Qwen 14B':'Qwen 3B')+'…';
+ $('digestInfo').textContent='Читаю все фрагменты…';
  try{
   const data=await call('synthesis',{result:{question:r.question,items:r.items},detail,strong});
   if(r.saved){
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:strong?models.strong:models.chat};
+  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:data.model};
   if(result===r){
    showDigest(r);
    if(detail==='full'){
@@ -1067,7 +1067,7 @@ function showSelectionActions(action,x,y){
  selectionMenu.style.top=Math.max(8,Math.min(y,innerHeight-height-8))+'px';
 }
 document.addEventListener('selectionchange',()=>{
- if(selectionDialog.open||$('settings').open)return hideSelectionActions();
+ if(selectionDialog.open||$('settings').open||$('modelSetup').open)return hideSelectionActions();
  const action=passageSelection();
  if(!action)return hideSelectionActions();
  if(selectionContextMenu)return;
@@ -1075,7 +1075,7 @@ document.addEventListener('selectionchange',()=>{
  showSelectionActions(action,rect.left,rect.bottom+8);
 });
 document.addEventListener('contextmenu',event=>{
- if(selectionDialog.open||$('settings').open)return;
+ if(selectionDialog.open||$('settings').open||$('modelSetup').open)return;
  const action=passageSelection();
  if(!action)return;
  const range=window.getSelection().getRangeAt(0);
@@ -1194,3 +1194,91 @@ $('writeObsidian').onclick=async()=>{
   }
  }
 };
+
+const setupDialog=$('modelSetup'), recommendations=$('modelRecommendations');
+let setupChoices={}, reviewedProfile=null, setupVersion=0;
+function drawModelSetup(data){
+ const profile=data.profile;
+ $('machineVram').value=profile?.vram??'';
+ $('machineRam').value=profile?.ram??'';
+ $('modelRouter').replaceChildren(...Object.entries(data.routers).map(([id,label])=>new Option(label,id)));
+ if(profile)$('modelRouter').value=profile.router;
+ setupChoices=profile?.overrides||{};
+ invalidateModelReview();
+}
+function invalidateModelReview(){
+ setupVersion++;
+ reviewedProfile=null;
+ recommendations.hidden=$('saveModelSetup').hidden=true;
+ $('modelSetupStatus').textContent='';
+}
+$('modelSetupClose').onclick=()=>setupDialog.close();
+for(const id of ['machineVram','machineRam','modelRouter'])$(id).addEventListener('input',invalidateModelReview);
+$('openModelSetup').onclick=async()=>{
+ $('settings').close();
+ try{
+  drawModelSetup(await call('model-setup'));
+  setupDialog.showModal();
+ }catch(error){fail(error)}
+};
+$('recommendModels').onclick=async()=>{
+ if(!$('machineVram').reportValidity()||!$('machineRam').reportValidity())return;
+ const version=++setupVersion;
+ const memory={vram:$('machineVram').valueAsNumber,ram:$('machineRam').valueAsNumber,
+  router:$('modelRouter').value};
+ const status=$('modelSetupStatus');
+ status.textContent='Подбираю совместимые варианты…';
+ $('recommendModels').disabled=true;
+ try{
+  const data=await call('model-setup',{...memory,action:'recommend'});
+  if(!setupDialog.open||version!==setupVersion)return;
+  recommendations.replaceChildren();
+  reviewedProfile=memory;
+  setupChoices={...setupChoices};
+  for(const [task,label] of Object.entries(data.tasks)){
+   const select=make('select'), group=make('section');
+   select.setAttribute('aria-label',label);
+   const recommended=data.catalog[data.recommended[task]];
+   select.add(new Option(recommended?'Авто · '+recommended.name:'Нет рекомендации',''));
+   for(const tag of data.compatible){
+    const model=data.catalog[tag];
+    if(model.tasks.includes(task))select.add(new Option(model.name+(model.installed?' · установлена':' · нужна установка'),tag));
+   }
+   if([...select.options].some(option=>option.value===setupChoices[task]))select.value=setupChoices[task];
+   else delete setupChoices[task];
+   select.onchange=()=>{
+    if(select.value)setupChoices[task]=select.value;
+    else delete setupChoices[task];
+   };
+   group.append(make('h3',label),select);
+   recommendations.append(group);
+  }
+  for(const [tag,model] of Object.entries(data.catalog)){
+   const summary=model.quantization+' · VRAM от '+model.vram+' ГБ · RAM от '+model.ram+' ГБ · '+model.launch;
+   const details=make('details');
+   details.append(make('summary',model.name+(model.installed?' · установлена':' · нужна установка')),
+    make('p',summary),make('p',model.purpose),make('small',tag));
+   recommendations.append(details);
+  }
+  recommendations.hidden=$('saveModelSetup').hidden=false;
+  status.textContent=data.compatible.length?'Требования к памяти ориентировочные. В режиме «Авто» используется установленная совместимая модель, если рекомендованной нет.':
+   'Для этой конфигурации нет проверенной рекомендации. Существующий режим Полки остаётся доступен.';
+ }catch(error){if(version===setupVersion)status.textContent=error.message}
+ finally{$('recommendModels').disabled=false}
+};
+$('saveModelSetup').onclick=async()=>{
+ if(!reviewedProfile)return;
+ const version=setupVersion;
+ $('saveModelSetup').disabled=true;
+ try{
+  await call('model-setup',{...reviewedProfile,action:'save',overrides:setupChoices});
+  if(version===setupVersion&&setupDialog.open)setupDialog.close();
+ }catch(error){if(version===setupVersion)$('modelSetupStatus').textContent=error.message}
+ finally{$('saveModelSetup').disabled=false}
+};
+call('model-setup').then(data=>{
+ if(!data.profile&&!document.querySelector('dialog[open]')){
+  drawModelSetup(data);
+  setupDialog.showModal();
+ }
+}).catch(fail);

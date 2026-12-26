@@ -7,6 +7,7 @@ import re
 import tempfile
 
 import engine
+import model_setup
 
 
 def text_field(data, key, limit, required=False):
@@ -65,7 +66,7 @@ def explain_pass(model, context):
 
 
 def explain(data):
-    model = engine.STRONG if data.get("strong") is True else engine.CHAT
+    model = model_setup.model_for("explain", data.get("strong"))
     selection = text_field(data, "text", 3500, True)
     source = text_field(data, "source", 750)
     before = text_field(data, "before", 1800)

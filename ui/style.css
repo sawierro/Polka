@@ -163,3 +163,8 @@ input[type=checkbox]{accent-color:#097fe8}
 #selectionDialog label,#settings label[for=vaultPath]{display:block;margin:10px 0 4px}
 #notePreview input,#notePreview textarea,#vaultPath{display:block;width:100%;margin-bottom:10px}
 #explanation{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+
+#modelSetup{max-width:620px}
+#modelSetup label,#modelSetup h3,#modelSetup details{display:block;margin:10px 0 4px}
+#modelSetup input,#modelSetup select{display:block;width:100%}
+#modelRecommendations{margin-bottom:10px}

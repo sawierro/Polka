@@ -91,12 +91,23 @@
 <p>Фрагменты обрабатываются пакетами. Если прервать работу, повторный запуск продолжит с сохранённого места.</p></div>
 <div class="section"><h3>Ответ со ссылками</h3><p id="chatInfo"></p>
 <p>Локальная модель отвечает на русском по четырём наиболее релевантным фрагментам. Нажми номер ссылки, чтобы перейти к источнику. Инструкция по установке в README.md.</p>
-<button id="refresh">Проверить модели</button></div>
+<button id="refresh">Проверить модели</button> <button id="openModelSetup" type="button">Подбор моделей</button></div>
 <div class="section"><h3>Obsidian</h3>
 <label for="vaultPath">Полный путь к локальному хранилищу</label>
 <input id="vaultPath" type="text" spellcheck="false" placeholder="Например, C:\Заметки">
 <button id="vaultApply" type="button">Сохранить путь</button>
 <p id="vaultStatus" role="status"></p></div>
+</dialog>
+<dialog id="modelSetup" aria-labelledby="modelSetupTitle">
+<div class="dialogtop"><h2 id="modelSetupTitle">Подбор моделей</h2><button id="modelSetupClose" type="button" aria-label="Закрыть">×</button></div>
+<p>Укажите память компьютера, на котором работает Ollama.</p>
+<label for="machineVram">Видеопамять (VRAM), ГБ</label><input id="machineVram" type="number" min="0" max="256" step="any" required placeholder="0 для CPU">
+<label for="machineRam">Оперативная память (RAM), ГБ</label><input id="machineRam" type="number" min="1" max="2048" step="any" required>
+<label for="modelRouter">Оркестратор</label><select id="modelRouter"></select>
+<p><button id="recommendModels" type="button">Подобрать модели</button></p>
+<div id="modelRecommendations" hidden></div>
+<p id="modelSetupStatus" role="status"></p>
+<button id="saveModelSetup" type="button" class="primary" hidden>Сохранить настройки</button>
 </dialog>
 <div id="selectionActions" role="group" aria-label="Действия с выделенным текстом" hidden>
 <button id="toObsidian" type="button">В Obsidian</button>
