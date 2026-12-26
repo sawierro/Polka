@@ -506,6 +506,10 @@ function showDigest(r){
  $('digestResult').hidden=!r.digest;
  $('digestInfo').textContent=r.items.length+' фрагм.';
  if(!r.digest)return;
+ const c=r.digest.coverage;
+ $('digestInfo').textContent=c?
+  r.digest.model+' · источников '+c.sources+' · проверено по цитатам '+c.verified+' из '+c.parts+' · выдержок '+c.extracts+' · пропущено '+c.skipped:
+  r.digest.model+' · нет данных о проверке частей';
  $('digestHeading').textContent=r.digest.title;
  const full=r.digest.detail==='full'||r.digest.title==='Подробное саммари';
  const body=make(full?'article':'div','',full?'digestLongread':'digestBrief');
@@ -558,7 +562,7 @@ $('digest').onclick=async()=>{
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,detail};
+  r.digest={title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,coverage:data.coverage,detail};
   if(result===r)showDigest(r);
  }catch(e){$('digestInfo').textContent=e.message}
  finally{$('jobControls').replaceChildren();busy=false;buttons()}

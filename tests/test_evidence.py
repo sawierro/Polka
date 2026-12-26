@@ -37,3 +37,17 @@ class Evidence(unittest.TestCase):
         with patch.object(synthesis,'ask',return_value={'paragraphs':[{'text':'Было 99 человек.','ids':[1]}]}):
             with self.assertRaises(ValueError):
                 synthesis.chapter_paragraphs(engine.CHAT,'кто?','группа',group,'','complete',[],[])
+
+    def test_co_citation_is_not_a_comparison(self):
+        notes=[dict(id=i,source=i,book=i,text='Идея',quote='Цитата',topic='Тема') for i in [1,2]]
+        comparison=dict(text='Время отличается.',ids=[1,2],sources=[1,2])
+        with patch.object(synthesis,'plan_chapter',return_value=[('Тема',notes)]), \
+             patch.object(synthesis,'differences',return_value=[comparison]), \
+             patch.object(synthesis,'chapter_paragraphs',return_value=[('Результаты согласуются.',[1,2])]):
+            chapter=synthesis.chapter(engine.CHAT,'Вопрос',notes)
+            self.assertEqual(chapter.count('Время отличается.'),1)
+
+    def test_503_is_not_a_summary(self):
+        with patch.object(engine,'generate_local',side_effect=ValueError('503')):
+            with self.assertRaises(ValueError):
+                synthesis.compose(self.result,engine.CHAT,'brief')

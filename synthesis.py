@@ -56,14 +56,8 @@ def ask(model, prompt, data, schema, limit):
         {"role": "system", "content": SYSTEM + prompt},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
     ], "options": dict(engine.inference_options(model), num_predict=limit), "keep_alive": "2m"}
-    try:
-        answer = engine.generate_local("chat", body, timeout=1200)
-        if answer.get("done_reason") == "length":
-            return {}
-        value = json.loads(answer["message"]["content"])
-        return value if isinstance(value, dict) else {}
-    except (ValueError, KeyError, TypeError):
-        return {}
+    answer = engine.generate_local("chat", body, timeout=1200)
+    return json.loads(answer["message"]["content"])
 
 
 def normalized(text):
@@ -142,7 +136,10 @@ def differences(model, notes):
                 for note in notes}
     ordered = sorted(evidence.values(), key=lambda entry: (entry["topic"].casefold(), entry["id"]))
     seen, confirmed = set(), []
-    for group in batches(ordered, 4500, 12):
+    groups = list(batches(ordered,4500,12))
+    # Also compare adjacent subjects across batch boundaries.
+    boundaries = [left[-2:]+right[:2] for left,right in zip(groups,groups[1:])]
+    for group in groups+boundaries:
         if len({entry["source"] for entry in group}) < 2:
             continue
         proposed = ask(model, (
@@ -180,7 +177,7 @@ def differences(model, notes):
     return confirmed
 
 
-def compose(result, model, detail):
+def compose(result, model, detail, coverage=None):
     if model not in (engine.CHAT, engine.STRONG) or model not in engine.models():
         raise ValueError("Модель недоступна. Обновите список в настройках поиска.")
     if detail not in ("brief", "full") or not result["items"]:
@@ -198,8 +195,12 @@ def compose(result, model, detail):
     if not parts:
         raise ValueError("В выбранных источниках нет читаемого текста.")
     notes = []
-    for group in batches(parts, 5000, 3 if full else 6):
+    for group in batches(parts, 4100, 3 if full else 6):
         notes.extend(review_batch(model, result["question"][:750], group, full))
+    if coverage is not None:
+        extracts=sum(bool(n.get("extract")) for n in notes)
+        coverage.update(parts=len(parts),verified=len(notes)-extracts,extracts=extracts,
+                        sources=len({n["source"] for n in notes}),skipped=len(parts)-len(notes))
     if not full:
         return brief_summary(notes, result["question"])
     return chapter(model, result["question"][:750], notes)
@@ -210,13 +211,15 @@ def brief_summary(notes, question):
     ranked = sorted(notes, key=lambda note: len(keywords.intersection(engine.tokens(note["text"]))),
                     reverse=True)
     by_source = {}
+    seen=set()
     for note in ranked:
-        by_source.setdefault(note["source"], note)
+        key=normalized(note["text"]).casefold()
+        if key not in seen and note["source"] not in by_source:
+            seen.add(key)
+            by_source[note["source"]]=note
     lines = []
     for note in list(by_source.values())[:5]:
         text = normalized(note["text"])
-        if len(text) > 400:
-            text = text[:400].rsplit(" ", 1)[0].rstrip(",.:;") + "…"
         lines.append(f"- {text} [{note['source']}]")
     return "\n".join(lines)
 
@@ -227,7 +230,7 @@ def plan_chapter(model, question, notes):
     subjects = [{"id": n["id"], "source": n["source"], "book": n["book"], "topic": n["topic"],
                  "idea": normalized(n["text"])[:120]} for n in notes]
     plan = []
-    for group in batches(subjects, 5100, 24):
+    for group in batches(subjects, 4000, 24):
         reply = ask(model, (
             "Спланируй связанную главу по вопросу и материалам. "
             "Сгруппируй фрагменты разных книг (поле book) по общим понятиям и аргументам. "
@@ -277,7 +280,7 @@ def chapter_paragraphs(model, question, title, group, continuity, stage, heading
         "Если position=ending, подведи итог текущей главы. Если position=complete, "
         "сделай вступление, основную часть и вывод. Предыдущий текст нужен только для плавного перехода. "
         "Пиши 2–5 абзацев нормальной книжной прозой. Не выводи перечни, тезисы, цитаты или заголовки. "
-        "Вплети в объяснение указанные в confirmed_differences расхождения. Не добавляй других. "
+        "Не обсуждай расхождения. Сравнение будет добавлено отдельным разделом. "
         "Верни paragraphs в порядке чтения. У каждого абзаца text и ids всех опорных фрагментов "
         "для его утверждений. Используй каждый переданный id хотя бы раз. Не вставляй номера ссылок в text."
     )
@@ -311,33 +314,23 @@ def chapter(model, question, notes):
     conflicts = differences(model, notes)
     chapters = []
     continuity = ""
-    woven = set()
     for index, (title, items) in enumerate(plan):
         parts = []
         evidence = [{"id": n["id"], "source": n["source"], "book": n["book"], "idea": normalized(n["text"])[:700],
                      "quote": n["quote"][:650]} for n in items]
-        groups = list(batches(evidence, 4700, 5))
+        groups = list(batches(evidence, 3000, 5))
         for group_index, group in enumerate(groups):
             first = index == 0 and group_index == 0
             last = index == len(plan)-1 and group_index == len(groups)-1
             stage = "complete" if first and last else "opening" if first else "ending" if last else "middle"
-            ids = {entry["id"] for entry in group}
-            matching = [conflict for conflict in conflicts if set(conflict["ids"]) <= ids]
             paragraphs = chapter_paragraphs(model, question, title, group, continuity, stage,
-                                             [heading for heading, _ in plan[:12]], matching)
-            used_sources = [set(sources) for _, sources in paragraphs]
-            for conflict in matching:
-                if any(set(conflict["sources"]) <= sources for sources in used_sources):
-                    woven.add(tuple(conflict["ids"]))
+                                             [heading for heading, _ in plan[:12]], [])
             for text, sources in paragraphs:
                 parts.append(text+" "+" ".join(f"[{source}]" for source in sources))
             continuity = paragraphs[-1][0][-420:]
         chapters.append("### "+title+"\n\n"+"\n\n".join(parts))
-    # If two conflicting parts ended up in separate sections, keep the already
-    # verified comparison as prose with both source links.
-    outstanding = [conflict for conflict in conflicts if tuple(conflict["ids"]) not in woven]
-    if outstanding:
+    if conflicts:
         chapters.append("### Расхождения между источниками\n\n"+"\n\n".join(
             item["text"]+" "+" ".join(f"[{source}]" for source in item["sources"])
-            for item in outstanding))
+            for item in conflicts))
     return "\n\n".join(chapters)

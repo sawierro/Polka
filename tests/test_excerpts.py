@@ -41,8 +41,8 @@ class ContextTests(unittest.TestCase):
             data=json.loads(request['messages'][1]['content'])
             if 'parts' in data:
                 seen.update(part['source'] for part in data['parts'])
-                response={'notes':[{'id':part['id'],'quote':part['passage'][:10],
-                                    'text':'Сводка фрагмента.', 'topic':'Учебник'} for part in data['parts']]}
+                response={'notes':[{'id':part['id'],'quote':part['passage'][:12],
+                                    'text':'Сводка фрагмента '+str(part['source']-1)+'.', 'topic':'Учебник'} for part in data['parts']]}
             elif 'subjects' in data:
                 response={'sections':[{'heading':'Общий ход рассуждений',
                                        'ids':[note['id'] for note in data['subjects']]}]}
