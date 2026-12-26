@@ -36,10 +36,10 @@ function resolveFiles(files){
  const indexed=new Map(state.books.map(book=>[book.path,book.id]));
  return files.map(file=>typeof file==='string' ? indexed.get(file)??file : file);
 }
-function projectIds(){
+function projectIds(availableOnly=true){
  const ids=descendants(branches);
  const members=new Set(resolveFiles(folders.filter(f=>ids.has(f.id)).flatMap(f=>f.files)));
- return new Set(enabled().filter(b=>members.has(b.id)).map(b=>b.id));
+ return new Set((availableOnly?enabled():state.books).filter(b=>members.has(b.id)).map(b=>b.id));
 }
 function projectSelection(){
  return new Set([...projectIds()].filter(id=>!excluded.has(id)));
@@ -209,7 +209,7 @@ function renderBooks(){
  renderTree();
  list.replaceChildren();
  const filter=$('filter').value.toLowerCase().trim();
- const visible=branches.size&&!editing?projectIds():null;
+ const visible=branches.size&&!editing?projectIds(false):null;
  for(const b of state.books){
   if(visible&&!visible.has(b.id))continue;
   if(!b.path.toLowerCase().includes(filter))continue;
@@ -229,6 +229,13 @@ function renderBooks(){
    let status=b.error||b.n+' фрагм.'+(b.ocr?' · OCR '+b.ocr:'')+(b.thin?' · мало текста на '+b.thin+' стр.':'');
    name.append(make('small',status,b.error||b.thin?'fail':''));label.append(tick,name);
    row.append(label);
+   if(b.signature){
+    const read=make('button','Читать','readBook');
+    read.type='button';
+    read.setAttribute('aria-label','Читать '+b.path);
+    read.onclick=()=>openReader(b);
+    row.append(read);
+   }
    if(b.n){
     const only=make('button','Только','only');
     only.type='button';
@@ -432,13 +439,16 @@ function display(r){
   observer.observe(body);
   a.observeBody=observer;
   acts.append(expand);
+  const book={id:x.book,signature:x.signature,path:x.path};
+  const read=make('button','Читать');
+  read.type='button';
+  read.onclick=()=>openReader(book,{page:x.page,excerpt:x.body});
+  acts.append(read);
   if(x.page){
-   let b=make('button','Открыть PDF · '+x.page+' ↗');b.onclick=async()=>{
-    let w=window.open('about:blank','_blank');if(!w)return hint('Разреши открытие вкладок для локального приложения.');
-    w.opener=null;
-    try{let link=await call('link',{id:x.book,signature:x.signature});w.location.replace(link.url+'#page='+x.page)}
-    catch(e){w.close();fail(e)}
-   };acts.append(b)
+   const original=make('button','Открыть PDF · '+x.page+' ↗');
+   original.type='button';
+   original.onclick=()=>openBookOriginal(book,x.page).catch(fail);
+   acts.append(original);
   }
   let copy=make('button','Копировать');copy.onclick=async()=>{try{await navigator.clipboard.writeText(x.body+'\n\n'+x.path+' · '+x.loc);copy.textContent='Скопировано'}catch(e){fail(e)}};
   const translate=make('button','Перевести отрывок');

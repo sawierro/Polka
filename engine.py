@@ -70,6 +70,21 @@ def init():
         CREATE TRIGGER IF NOT EXISTS clean AFTER DELETE ON chunks BEGIN DELETE FROM words WHERE rowid=old.id; END;
         CREATE TABLE IF NOT EXISTS vec(id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,model TEXT,vec BLOB);
         CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,stamp INTEGER,data TEXT);
+        CREATE TABLE IF NOT EXISTS reader_position(
+            book INTEGER REFERENCES books(id) ON DELETE CASCADE, signature TEXT, page INTEGER, scroll INTEGER,
+            PRIMARY KEY(book,signature));
+        CREATE TABLE IF NOT EXISTS reader_seen(
+            book INTEGER REFERENCES books(id) ON DELETE CASCADE, signature TEXT, page INTEGER,
+            PRIMARY KEY(book,signature,page));
+        CREATE TABLE IF NOT EXISTS reader_marks(
+            id INTEGER PRIMARY KEY, book INTEGER REFERENCES books(id) ON DELETE CASCADE, signature TEXT,
+            page INTEGER, start INTEGER, end INTEGER, quote TEXT, note TEXT);
+        CREATE INDEX IF NOT EXISTS reader_marks_book ON reader_marks(book,signature,page);
+        CREATE TABLE IF NOT EXISTS reader_settings(id INTEGER PRIMARY KEY, theme TEXT);
+        CREATE TABLE IF NOT EXISTS reader_ocr(signature TEXT, page INTEGER, text TEXT, PRIMARY KEY(signature,page));
+        CREATE TABLE IF NOT EXISTS reader_pdf_heading(
+            signature TEXT, page INTEGER, title TEXT, depth INTEGER, offset INTEGER,
+            PRIMARY KEY(signature,page,title));
         ''')
 
 # Word forms for Russian plus English Porter stemming in FTS5.
@@ -117,11 +132,12 @@ for group in groups:
         alias[word] = list(dict.fromkeys(alias.get(word,[])+group))
 
 def phrase(text):return ' '.join(tokens(text))
-def digest(path):
+def digest(path, *, cancellable=True):
     h=hashlib.sha256()
     with path.open('rb') as f:
         for chunk in iter(lambda:f.read(1024*1024),b''):
-            check();h.update(chunk)
+            if cancellable:check()
+            h.update(chunk)
     return 'v3:'+h.hexdigest()
 def files():
     def failed(error):
@@ -169,7 +185,7 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
     matches={}
     for name in sorted(missing):
         row=old[name]
-        if row['n']:
+        if row['signature']:
             matches.setdefault((row['signature'],readers.suffix(Path(name))),[]).append(name)
     hashes={}
     for p in found:
@@ -276,8 +292,15 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
             if old.get(rel,{}).get("n") and old[rel]["signature"]==signature:
                 continue
             with database() as con:
-                con.execute('DELETE FROM books WHERE path=?',(rel,))
-                failed_id=con.execute('INSERT INTO books(path,signature,flag,error,thin) VALUES(?,?,?,?,?)',(rel,signature,'error',str(ex)[:250],stats['thin'])).lastrowid
+                existing=con.execute('SELECT id FROM books WHERE path=?',(rel,)).fetchone()
+                if existing:
+                    failed_id=existing['id']
+                    con.execute('DELETE FROM chunks WHERE book=?',(failed_id,))
+                    con.execute("UPDATE books SET signature=?,flag='error',error=?,thin=?,n=0,ocr=0 WHERE id=?",
+                                (signature,str(ex)[:250],stats['thin'],failed_id))
+                else:
+                    failed_id=con.execute('INSERT INTO books(path,signature,flag,error,thin) VALUES(?,?,?,?,?)',
+                                          (rel,signature,'error',str(ex)[:250],stats['thin'])).lastrowid
                 remember(con,failed_id,stamp)
     done+=removed+moved
     progress(count=len(found),total=len(found),message=f'Обновлено: {done}. Всего файлов: {len(found)}.')

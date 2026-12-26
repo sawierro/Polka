@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import argparse, json, os, re, secrets, shutil, sys, tempfile, threading, time, webbrowser
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, parse_qs, unquote, quote
 import engine as e
 import readers
 
@@ -29,7 +29,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host')!=self.server.host:return self.denied()
         addr=urlsplit(self.path)
-        paths={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        paths={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/reader.js':('reader.js','text/javascript'),'/style.css':('style.css','text/css')}
         if addr.path=='/favicon.ico':
             self.send_response(204)
             self.end_headers()
@@ -37,23 +37,31 @@ class Handler(BaseHTTPRequestHandler):
         if addr.path in paths:
             name,kind=paths[addr.path]
             return self.send_data((e.ROOT/'ui'/name).read_bytes(),kind+'; charset=utf-8')
-        if addr.path=='/pdf':
+        if addr.path in ('/pdf','/source'):
             try:
+                import reader
                 query=parse_qs(addr.query);ticket=query['ticket'][0]
                 bid,signature,expiry=self.server.tickets.pop(ticket)
                 if expiry<time.monotonic():return self.denied()
-                with e.database() as con:
-                    r=con.execute('SELECT path FROM books WHERE id=? AND signature=?',(bid,signature)).fetchone()
-                if not r:return self.denied()
-                p=e.BOOKS/r[0]
-                if not p.is_file() or not p.resolve().is_relative_to(e.BOOKS.resolve()) or p.suffix.lower()!='.pdf':return self.denied()
-                if e.digest(p)!=signature:return self.denied()
-                self.send_response(200);self.send_header('Content-Type','application/pdf')
+                _,_,p=reader.book_path({'id':bid,'signature':signature})
+                ext=readers.suffix(p)
+                if addr.path=='/pdf' and ext!='.pdf':return self.denied()
+                text=ext in ('.md','.markdown','.txt','.rst')
+                mime=('application/pdf' if ext=='.pdf' else
+                      'text/plain; charset=utf-8' if text else 'application/octet-stream')
+                if text and p.stat().st_size>64<<20:return self.denied()
+                original=readers.decode(p.read_bytes()).encode('utf-8') if text else None
+                display='inline' if text or ext=='.pdf' else 'attachment'
+                self.send_response(200);self.send_header('Content-Type',mime)
                 self.send_header('X-Content-Type-Options','nosniff')
-                self.send_header('Content-Disposition','inline; filename="source.pdf"')
+                self.send_header('Content-Disposition',display+"; filename*=UTF-8''"+quote(p.name,safe=''))
                 self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer')
-                self.send_header('Content-Length',str(p.stat().st_size));self.end_headers()
-                with p.open('rb') as f:shutil.copyfileobj(f,self.wfile)
+                self.send_header('Content-Length',str(len(original) if original is not None else p.stat().st_size))
+                self.end_headers()
+                if original is not None:
+                    self.wfile.write(original)
+                else:
+                    with p.open('rb') as f:shutil.copyfileobj(f,self.wfile)
                 return
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
                 return
@@ -163,11 +171,14 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/delete':
                 with e.database() as con:con.execute('DELETE FROM notes WHERE id=?',(int(d['id']),))
                 result={'ok':True}
+            elif self.path=='/reader':
+                import reader
+                result=reader.handle(d)
             elif self.path=='/link':
                 ticket=secrets.token_urlsafe(24)
                 self.server.tickets={k:v for k,v in self.server.tickets.items() if v[2]>time.monotonic()}
                 self.server.tickets[ticket]=(int(d['id']),d['signature'],time.monotonic()+60)
-                result={'url':'/pdf?ticket='+ticket}
+                result={'url':('/source' if d.get('original') is True else '/pdf')+'?ticket='+ticket}
             else:raise ValueError('Неизвестный запрос')
             self.send_data(result)
         except (BrokenPipeError,ConnectionResetError):pass

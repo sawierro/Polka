@@ -184,3 +184,44 @@ input[type=checkbox]{accent-color:#097fe8}
 .digestLongread button,.digestBrief button{font:inherit;font-size:.8em;white-space:nowrap;vertical-align:baseline}
 .digestBrief ul{padding-left:1.35em}
 .digestBrief li+li{margin-top:.45em}
+
+.readBook{font-size:12px;flex-shrink:0;align-self:start;margin-top:3px}
+#reader{--reader-bg:#efdfc3;--reader-ink:#473820;--reader-rule:#c9b797;--reader-hover:#e3cda9;--reader-mark:#dfbd68;--reader-mark-ink:#332512;width:min(1040px,100vw);height:min(900px,100dvh);max-width:100vw;max-height:100dvh;padding:0;overflow:hidden;background:var(--reader-bg);color:var(--reader-ink);border:1px solid var(--reader-rule);box-sizing:border-box}
+#reader[data-theme=dark]{--reader-bg:#101010;--reader-ink:#f3f1ed;--reader-rule:#444;--reader-hover:#303030;--reader-mark:#55441c;--reader-mark-ink:#fff5da}
+#reader[data-theme=light]{--reader-bg:#fff;--reader-ink:#171717;--reader-rule:#d4d4d4;--reader-hover:#eee;--reader-mark:#ffeb9e;--reader-mark-ink:#261e0a}
+.readerShell{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+.readerHeader{padding:10px 14px;border-bottom:1px solid var(--reader-rule)}
+.readerHeader h2{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere;line-height:1.3}
+.readerTools,.readerFooter,.readerSideHeader,#readerJump{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#reader button,#reader select,#reader input,#reader textarea{color:inherit;background:transparent;border:1px solid var(--reader-rule);border-radius:6px}
+#reader button{font-size:13px;padding:5px 8px}
+#reader select,#reader input,#reader textarea{padding:4px 6px}
+#reader select option{background:var(--reader-bg);color:var(--reader-ink)}
+#reader button:hover,#reader button[aria-expanded=true]{background:var(--reader-hover)}
+#readerClose{margin-left:auto;font-size:18px!important;line-height:1}
+.readerMain{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:0;position:relative}
+.readerViewport{overflow:auto;overscroll-behavior:contain;padding:22px clamp(18px,5vw,58px);scrollbar-color:var(--reader-rule) transparent}
+.readerText{max-width:62ch;margin-inline:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:Georgia,"Times New Roman",serif;font-size:clamp(18px,3vw,23px);line-height:1.62;hyphens:auto}
+.readerImage{display:block;max-width:100%;height:auto;margin:0 auto}
+.readerImage[hidden]{display:none}
+#readerStatus{color:inherit;opacity:.8;font-size:13px;margin:0 auto 12px;max-width:650px}
+#readerStatus:empty{display:none}
+.readerHighlight{background:var(--reader-mark);color:var(--reader-mark-ink);border-radius:2px;cursor:pointer}
+.readerSide{width:min(310px,42vw);padding:12px;overflow:auto;overscroll-behavior:contain;border-left:1px solid var(--reader-rule);background:var(--reader-bg)}
+.readerSideHeader{justify-content:space-between;margin-bottom:8px}.readerSideHeader h3{margin:0;font-size:16px}
+#reader .readerListLink{display:block;width:100%;border:0;text-align:left;overflow-wrap:anywhere}
+.readerListLink[aria-current=page]{font-weight:bold;background:var(--reader-hover)}
+.readerListLink[data-depth="1"]{padding-left:17px!important}.readerListLink[data-depth="2"]{padding-left:26px!important}.readerListLink[data-depth="3"]{padding-left:35px!important}.readerListLink[data-depth="4"],.readerListLink[data-depth="5"]{padding-left:44px!important}
+.readerListLink small{margin-left:7px;opacity:.75}
+.readerMarkCard{border-bottom:1px solid var(--reader-rule);padding:8px 0}
+#reader p,#reader blockquote{color:inherit;overflow-wrap:anywhere}
+#readerNoteForm textarea{width:100%;margin-top:7px}
+#readerQuote{max-height:9em;overflow:auto;margin:0 0 10px;padding-left:9px;border-left:2px solid var(--reader-rule);white-space:pre-wrap}
+.readerFooter{padding:8px 14px;border-top:1px solid var(--reader-rule);justify-content:center}
+#readerPage{width:6ch}#readerEye{font-size:16px}
+@media(max-width:620px){
+ #reader{width:100vw;height:100dvh;border:0;border-radius:0}
+ .readerSide{position:absolute;inset:0 0 0 auto;width:min(330px,88vw);z-index:1;box-shadow:-10px 0 25px #0002}
+ .readerHeader{padding:8px 10px}.readerTools{gap:4px}
+ #readerClose{order:-1;margin-left:0}
+}

@@ -1,10 +1,12 @@
 """Document import. No macros, scripts, external references or remote assets."""
-import re, zipfile, posixpath
+import re, zipfile, posixpath, threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import unquote
 from collections import Counter
+
+PDF_LOCK=threading.RLock()
 
 EXT={'.pdf','.epub','.fb2','.fb2.zip','.md','.txt','.markdown','.rst'}
 def suffix(p):
@@ -103,36 +105,41 @@ def pdf(path,ocr,progress,stats):
     import pypdfium2 as pdfium
     if ocr and not gpu_ocr_available():
         raise ValueError("Для OCR нужны локальные модели и ONNX Runtime GPU")
-    doc=pdfium.PdfDocument(str(path))
+    with PDF_LOCK:
+        doc=pdfium.PdfDocument(str(path))
+        total=len(doc)
     try:
         # Identify very frequent lines in the headers and footers of text PDFs.
         head=Counter()
         def extract(i,read_scan):
-            page=doc[i]
-            try:
-                tp=page.get_textpage()
-                try:s=tp.get_text_bounded().replace('\r','').strip()
-                finally:tp.close()
-                if read_scan and len(re.findall(r'[a-zа-яё]',s,re.I))<35:
-                    if ocr:
-                        from scan_gpu import recognize
-                        candidate=recognize(path,page,i+1)
-                        if len(candidate)>len(s):s=candidate; stats['ocr']+=1
-                    if len(re.findall(r'[a-zа-яё]',s,re.I))<35:stats['thin']+=1
-                return s
-            finally:page.close()
-        if len(doc)>=6:
-            for i in range(min(len(doc),24)):
+            with PDF_LOCK:
+                page=doc[i]
+                try:
+                    tp=page.get_textpage()
+                    try:s=tp.get_text_bounded().replace('\r','').strip()
+                    finally:tp.close()
+                    if read_scan and len(re.findall(r'[a-zа-яё]',s,re.I))<35:
+                        if ocr:
+                            from scan_gpu import recognize
+                            candidate=recognize(path,page,i+1)
+                            if len(candidate)>len(s):s=candidate; stats['ocr']+=1
+                        if len(re.findall(r'[a-zа-яё]',s,re.I))<35:stats['thin']+=1
+                    return s
+                finally:page.close()
+        if total>=6:
+            for i in range(min(total,24)):
                 s=extract(i,False).splitlines()
                 head.update(set(re.sub(r'\d+','#',line.strip()) for line in (s[:2]+s[-2:]) if len(line)<115))
-        repeats={k for k,v in head.items() if v>=max(4,min(len(doc),24)*.55)}
-        for i in range(len(doc)):
-            progress(i+1,len(doc))
+        repeats={k for k,v in head.items() if v>=max(4,min(total,24)*.55)}
+        for i in range(total):
+            progress(i+1,total)
             content=extract(i,True)
             rows=content.splitlines()
             body='\n'.join(l for j,l in enumerate(rows) if not ((j<2 or j>=len(rows)-2) and re.sub(r'\d+','#',l.strip()) in repeats))
             yield 'Стр. '+str(i+1),body.strip(),i+1
-    finally:doc.close()
+    finally:
+        with PDF_LOCK:
+            doc.close()
 
 def read(path,ocr,progress,stats):
     ext=suffix(path)

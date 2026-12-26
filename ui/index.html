@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Полка · Поиск по книгам</title>
-<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/reader.js"></script>
 </head><body>
 <div class="layout">
 <aside id="rail">
@@ -128,6 +128,53 @@
 <datalist id="vaultFolders"></datalist>
 <label for="noteMarkdown">Предпросмотр Markdown</label><textarea id="noteMarkdown" rows="12"></textarea>
 <button id="writeObsidian" type="button" class="primary">Сохранить заметку</button>
+</div>
+</dialog>
+<dialog id="reader" data-theme="paper" aria-labelledby="readerTitle">
+<div class="readerShell">
+ <header class="readerHeader">
+  <h2 id="readerTitle">Читалка</h2>
+  <div class="readerTools">
+   <button id="readerContents" type="button" aria-controls="readerSide" aria-expanded="false">Оглавление</button>
+   <button id="readerMarks" type="button" aria-controls="readerSide" aria-expanded="false">Закладки</button>
+   <button id="readerAdd" type="button">Добавить закладку</button>
+   <select id="readerTheme" aria-label="Цвет фона">
+    <option value="paper">Бумага</option><option value="dark">Чёрный</option><option value="light">Белый</option>
+   </select>
+   <button id="readerMode" type="button" hidden>Изображение страницы</button>
+   <button id="readerOriginal" type="button" hidden>Открыть в браузере ↗</button>
+   <button id="readerClose" type="button" aria-label="Закрыть читалку">×</button>
+  </div>
+ </header>
+ <div class="readerMain">
+  <div id="readerViewport" class="readerViewport" tabindex="0" aria-label="Страница книги">
+   <p id="readerStatus" role="status"></p>
+   <div id="readerText" class="readerText"></div>
+   <img id="readerImage" class="readerImage" alt="" hidden>
+  </div>
+  <aside id="readerSide" class="readerSide" aria-labelledby="readerPanelTitle" hidden>
+   <div class="readerSideHeader"><h3 id="readerPanelTitle"></h3><button id="readerPanelClose" type="button" aria-label="Закрыть панель">×</button></div>
+   <div id="readerList"></div>
+   <form id="readerNoteForm" hidden>
+    <blockquote id="readerQuote" hidden></blockquote>
+    <label for="readerNote">Заметка к закладке (необязательно)</label>
+    <textarea id="readerNote" rows="5" maxlength="12000"></textarea>
+    <p id="readerNoteStatus" role="status"></p>
+    <button id="readerSave" type="submit">Сохранить</button>
+    <button id="readerDelete" type="button" hidden>Удалить закладку</button>
+   </form>
+  </aside>
+ </div>
+ <footer class="readerFooter">
+  <button id="readerPrev" type="button">← Назад</button>
+  <form id="readerJump">
+   <label for="readerPage">Страница</label>
+   <input id="readerPage" type="number" min="1" value="1" required>
+   <span id="readerTotal"></span>
+  </form>
+  <span id="readerEye" hidden role="img" aria-label="Страница прочитана" title="Страница прочитана">👁</span>
+  <button id="readerNext" type="button">Дальше →</button>
+ </footer>
 </div>
 </dialog>
 <div id="originalTip" role="tooltip" hidden></div></body></html>
