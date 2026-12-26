@@ -11,6 +11,38 @@ import engine
 
 
 class CloudDispatchTests(unittest.TestCase):
+    def test_partial_copy_and_disk_failure_never_invoke(self):
+        import reader
+        self.configured(explain="codex")
+        item=engine.inventory()["books"][0]
+        path=engine.BOOKS/item["path"]
+        original=path.read_bytes()
+        for disk_error in (False,True):
+            class Changed:
+                def __enter__(self):
+                    self.first=True
+                    return self
+                def __exit__(self,*args):
+                    pass
+                def read(self,limit):
+                    if self.first:
+                        self.first=False
+                        return original[:3]
+                    if disk_error:
+                        raise OSError("no space")
+                    if self.first is False:
+                        self.first=None
+                        return b"other book"
+                    return b""
+            real_open=Path.open
+            def changing(target,*args,**kwargs):
+                return Changed() if target==path else real_open(target,*args,**kwargs)
+            with patch.object(reader,"book_path",return_value=(item["id"],item["signature"],path)), \
+                 patch.object(Path,"open",changing),patch.object(cli,"invoke") as invoke:
+                with self.assertRaises(ValueError):
+                    self.run_cloud(books=[item])
+                invoke.assert_not_called()
+
     def test_change_and_restore_during_login(self):
         self.configured(explain="codex")
         def changed(*args):
