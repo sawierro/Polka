@@ -512,14 +512,18 @@ def inference_options(model):
 
 
 def answer(result,model=CHAT):
-    if not result['items']:return ''
+    return answer_with_model(result,model)[0]
+
+
+def answer_with_model(result,model=CHAT):
+    if not result['items']:return '',None
     if model not in (CHAT,STRONG):
         raise ValueError('Неизвестная модель')
     if model not in models():
         if model==STRONG:
             raise ValueError('Модель Qwen 14B пока недоступна')
         import offline
-        return offline.summarize(result)
+        return offline.summarize(result), "Локальная сводка"
     prompt = ("Answer the question in Russian in 1 to 3 short sentences, even when the evidence is in English. "
               "Use only the supplied passages. Translate or paraphrase the evidence. "
               "Return each statement in facts with its Russian text and source equal to the integer id "
@@ -550,7 +554,7 @@ def answer(result,model=CHAT):
         sentence = re.sub(r"\[\d+\]","",fact["text"]).strip()
         if sentence:
             sentences.append(f"{sentence} [{number}]")
-    return " ".join(sentences) or "В найденных отрывках недостаточно данных для ответа."
+    return (" ".join(sentences) or "В найденных отрывках недостаточно данных для ответа."), model
 
 def save(result):
     with database() as con:

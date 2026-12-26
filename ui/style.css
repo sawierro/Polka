@@ -155,3 +155,11 @@ input[type=checkbox]{accent-color:#097fe8}
 #digestInfo{color:var(--muted)}
 #digestBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;margin:12px 0 20px}
 #digestBody button{color:#145c92;background:#e8f3ff;padding:1px 5px}
+
+#selectionActions{position:fixed;z-index:20;display:flex;gap:4px;padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0002}
+#selectionActions[hidden]{display:none}
+#selectionActions button{white-space:nowrap}
+#selectionDialog{max-width:680px;max-height:85dvh;overflow:auto}
+#selectionDialog label,#settings label[for=vaultPath]{display:block;margin:10px 0 4px}
+#notePreview input,#notePreview textarea,#vaultPath{display:block;width:100%;margin-bottom:10px}
+#explanation{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}

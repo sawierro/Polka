@@ -89,6 +89,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/tutor-query':
                 import study
                 result={'text':study.translate(d['question'],'English',d.get('glossary',''))}
+            elif self.path in ('/explain', '/obsidian-config', '/obsidian-preview', '/obsidian-save'):
+                import selection_tools
+                action = {'/explain': selection_tools.explain, '/obsidian-config': selection_tools.vault_config,
+                          '/obsidian-preview': selection_tools.preview, '/obsidian-save': selection_tools.save}
+                result = action[self.path](d)
             elif self.path=='/write':
                 import study
                 result={'text':study.write(d)}
@@ -145,7 +150,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in ('/answer','/synthesis'):
                 model=e.STRONG if d.get('strong') is True else e.CHAT
                 if self.path=='/answer':
-                    result={'answer':e.answer(d['result'],model)}
+                    answer,used_model=e.answer_with_model(d['result'],model)
+                    result={'answer':answer,'model':used_model}
                 else:
                     import synthesis
                     result={'answer':synthesis.compose(d['result'],model,d['detail'])}

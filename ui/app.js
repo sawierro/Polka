@@ -307,7 +307,7 @@ async function loadModels(){
  }catch(e){fail(e)}
 }
 $('semantic').onchange=()=>{$('semantic').dataset.changed='yes'};
-$('setup').onclick=()=>{toggle(false);$('settings').showModal();loadModels()};
+$('setup').onclick=()=>{toggle(false);$('settings').showModal();loadModels();loadVault()};
 $('x').onclick=()=>$('settings').close();$('refresh').onclick=loadModels;
 async function task(t){
  $('settings').close();toggle(false);hint();
@@ -366,6 +366,7 @@ function display(r){
    if(kw.has(part.toLowerCase().slice(0,5)))body.append(make('mark',part));else body.append(document.createTextNode(part))
   }
   body.id='excerpt-'+i;
+  selectable.set(body,{title:x.path.split('/').at(-1),source:x.path+' · '+x.loc});
   const expand=make('button');
   expand.type='button';
   expand.setAttribute('aria-controls',body.id);
@@ -413,6 +414,8 @@ function display(r){
   acts.append(copy,translate,quote);a.append(head,body,acts);$('sources').append(a);
  }
  renderReferences($('answer'),r.answer||'');
+ if(r.answer)selectable.set($('answer'),responseOrigin(r.question,r.answerModel));
+ else selectable.delete($('answer'));
  showDigest(r);
  buttons()
 }
@@ -434,7 +437,10 @@ function showDigest(r){
  $('digestInfo').textContent=r.items.length+' фрагм.';
  if(!r.digest)return;
  $('digestHeading').textContent=r.digest.title;
- renderReferences($('digestBody'),r.digest.text);
+ const body=make('div');
+ renderReferences(body,r.digest.text);
+ $('digestBody').replaceChildren(body);
+ selectable.set(body,responseOrigin(r.question,r.digest.model));
 }
 $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
@@ -447,7 +453,7 @@ $('digest').onclick=async()=>{
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer};
+  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:strong?models.strong:models.chat};
   if(result===r){
    showDigest(r);
    if(detail==='full'){
@@ -478,7 +484,12 @@ $('search').onsubmit=async ev=>{
   display(r);
   if(synth&&r.items.length){
    $('summary').hidden=false;$('answer').textContent='Модель читает фрагменты…';
-   try{r.answer=(await call('answer',{result:r,strong:$('strongModel').checked})).answer}
+   try{
+    const strong=$('strongModel').checked;
+    const data=await call('answer',{result:r,strong});
+    r.answer=data.answer;
+    r.answerModel=data.model;
+   }
    catch(e){r.warning=(r.warning+' '+e.message).trim()}
    if(result===r)display(r)
   }
@@ -784,6 +795,7 @@ function tutorPage(sheet){
   if(t.output&&t.output!==t.text)aligned(hintBody,t.text,t.output);
   else hintBody.textContent=t.text;
   reply.append(make('small',t.model),hintBody);
+  selectable.set(hintBody,responseOrigin(t.question,t.model));
   if(t.warnings?.length)reply.append(make('p',t.warnings.join(' '),'notice'));
   const original=make('details');
   original.append(make('summary','Оригинал'),make('p',t.input+'\n'+t.output));
@@ -1014,3 +1026,169 @@ function historyPage(sheet){
  }
  if(!desk.searches.length)sheet.append(make('p','Здесь появятся вопросы по выбранным книгам.'));
 }
+
+const selectable=new WeakMap();
+function responseOrigin(question,model){
+ return {title:question,source:'Вопрос: '+question+'\nМодель: '+(model||'не указана в истории')};
+}
+
+let selectionAction=null, selectionContextMenu=false, actionVersion=0, previewVault='';
+const selectionMenu=$('selectionActions'), selectionDialog=$('selectionDialog');
+function passageSelection(){
+ const selection=window.getSelection();
+ if(!selection?.rangeCount||selection.isCollapsed)return null;
+ const range=selection.getRangeAt(0);
+ let body=range.commonAncestorContainer;
+ if(body.nodeType!==Node.ELEMENT_NODE)body=body.parentElement;
+ while(body&&!selectable.has(body))body=body.parentElement;
+ if(!body)return null;
+ const text=range.toString();
+ if(!text.trim())return null;
+ const before=range.cloneRange(),after=range.cloneRange();
+ before.selectNodeContents(body);
+ before.setEnd(range.startContainer,range.startOffset);
+ after.selectNodeContents(body);
+ after.setStart(range.endContainer,range.endOffset);
+ return {
+  ...selectable.get(body),text,before:before.toString().slice(-650),after:after.toString().slice(0,650),
+  strong:$('strongModel').checked
+ };
+}
+function hideSelectionActions(){
+ selectionMenu.hidden=true;
+ selectionContextMenu=false;
+ selectionAction=null;
+}
+function showSelectionActions(action,x,y){
+ selectionAction=action;
+ selectionMenu.hidden=false;
+ const width=selectionMenu.offsetWidth,height=selectionMenu.offsetHeight;
+ selectionMenu.style.left=Math.max(8,Math.min(x,innerWidth-width-8))+'px';
+ selectionMenu.style.top=Math.max(8,Math.min(y,innerHeight-height-8))+'px';
+}
+document.addEventListener('selectionchange',()=>{
+ if(selectionDialog.open||$('settings').open)return hideSelectionActions();
+ const action=passageSelection();
+ if(!action)return hideSelectionActions();
+ if(selectionContextMenu)return;
+ const rect=window.getSelection().getRangeAt(0).getBoundingClientRect();
+ showSelectionActions(action,rect.left,rect.bottom+8);
+});
+document.addEventListener('contextmenu',event=>{
+ if(selectionDialog.open||$('settings').open)return;
+ const action=passageSelection();
+ if(!action)return;
+ const range=window.getSelection().getRangeAt(0);
+ const body=range.commonAncestorContainer;
+ const target=event.target;
+ if(!target.closest?.('#sources, #answer, #digestBody, .reply'))return;
+ if(event.clientX||event.clientY){
+  const overSelection=Array.from(range.getClientRects()).some(rect=>
+   event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom);
+  if(!overSelection)return;
+ }else if(!target.contains(body)&&!body.contains(target))return;
+ event.preventDefault();
+ selectionContextMenu=true;
+ const rect=range.getBoundingClientRect();
+ showSelectionActions(action,event.clientX||rect.left,event.clientY||rect.bottom);
+});
+selectionMenu.addEventListener('mousedown',event=>event.preventDefault());
+document.addEventListener('pointerdown',event=>{
+ if(!selectionMenu.contains(event.target))hideSelectionActions();
+});
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape')hideSelectionActions();
+ if(event.shiftKey&&event.key==='F10'&&!selectionMenu.hidden){
+  event.preventDefault();
+  $('toObsidian').focus();
+ }
+});
+window.addEventListener('resize',hideSelectionActions);
+window.addEventListener('scroll',hideSelectionActions,true);
+
+async function loadVault(){
+ const status=$('vaultStatus');
+ $('vaultApply').disabled=true;
+ status.textContent='Читаю настройки…';
+ try{
+  $('vaultPath').value=(await call('obsidian-config')).path;
+  status.textContent='';
+ }catch(error){status.textContent=error.message}
+ finally{$('vaultApply').disabled=false}
+}
+$('vaultApply').onclick=async()=>{
+ const status=$('vaultStatus');
+ $('vaultApply').disabled=true;
+ try{
+  const {path}=await call('obsidian-config',{path:$('vaultPath').value});
+  $('vaultPath').value=path;
+  status.textContent=path?'Хранилище выбрано.':'Путь удалён из настроек.';
+ }catch(error){status.textContent=error.message}
+ finally{$('vaultApply').disabled=false}
+};
+
+$('selectionClose').onclick=()=>selectionDialog.close();
+selectionDialog.addEventListener('close',()=>{actionVersion++});
+async function openSelectionAction(obsidian){
+ const action=selectionAction;
+ if(!action)return;
+ hideSelectionActions();
+ const version=++actionVersion;
+ const current=()=>selectionDialog.open&&version===actionVersion;
+ const status=$('selectionStatus');
+ $('selectionTitle').textContent=obsidian?'В Obsidian':'Объяснение фрагмента';
+ $('notePreview').hidden=$('explanation').hidden=true;
+ $('explanation').textContent='';
+ $('writeObsidian').disabled=false;
+ status.textContent=obsidian?'Готовлю предпросмотр…':'Локальная модель объясняет фрагмент…';
+ selectionDialog.showModal();
+ try{
+  if(!obsidian){
+   const response=await call('explain',action);
+   if(!current())return;
+   status.textContent=response.model;
+   $('explanation').textContent=response.text;
+   $('explanation').hidden=false;
+   return;
+  }
+  const {path}=await call('obsidian-config');
+  if(!current())return;
+  if(!path){
+   status.textContent='Выберите локальное хранилище Obsidian.';
+   const settings=make('button','Открыть настройки Obsidian');
+   settings.type='button';
+   settings.onclick=()=>{selectionDialog.close();$('setup').click();$('vaultPath').focus()};
+   status.append(' ',settings);
+   return;
+  }
+  const preview=await call('obsidian-preview',{...action,vault:path});
+  if(!current())return;
+  previewVault=path;
+  $('noteTitle').value=preview.title;
+  $('noteFolder').value=preview.folder;
+  $('vaultFolders').replaceChildren(...preview.folders.filter(Boolean).map(folder=>new Option(folder,folder)));
+  $('noteMarkdown').value=preview.markdown;
+  status.textContent=[path,preview.warning].filter(Boolean).join(' · ');
+  $('notePreview').hidden=false;
+ }catch(error){if(current())status.textContent=error.message}
+}
+$('toObsidian').onclick=()=>openSelectionAction(true);
+$('explainSelection').onclick=()=>openSelectionAction(false);
+$('writeObsidian').onclick=async()=>{
+ const save=$('writeObsidian'),status=$('selectionStatus'),version=actionVersion;
+ save.disabled=true;
+ status.textContent='Сохраняю заметку…';
+ try{
+  const saved=await call('obsidian-save',{vault:previewVault,title:$('noteTitle').value,
+   folder:$('noteFolder').value,markdown:$('noteMarkdown').value});
+  if(selectionDialog.open&&version===actionVersion){
+   status.textContent='Сохранено в Obsidian · '+saved.path;
+   $('notePreview').hidden=true;
+  }
+ }catch(error){
+  if(selectionDialog.open&&version===actionVersion){
+   status.textContent=error.message;
+   save.disabled=false;
+  }
+ }
+};

@@ -92,5 +92,27 @@
 <div class="section"><h3>Ответ со ссылками</h3><p id="chatInfo"></p>
 <p>Локальная модель отвечает на русском по четырём наиболее релевантным фрагментам. Нажми номер ссылки, чтобы перейти к источнику. Инструкция по установке в README.md.</p>
 <button id="refresh">Проверить модели</button></div>
+<div class="section"><h3>Obsidian</h3>
+<label for="vaultPath">Полный путь к локальному хранилищу</label>
+<input id="vaultPath" type="text" spellcheck="false" placeholder="Например, C:\Заметки">
+<button id="vaultApply" type="button">Сохранить путь</button>
+<p id="vaultStatus" role="status"></p></div>
+</dialog>
+<div id="selectionActions" role="group" aria-label="Действия с выделенным текстом" hidden>
+<button id="toObsidian" type="button">В Obsidian</button>
+<button id="explainSelection" type="button">Объяснить</button>
+</div>
+<dialog id="selectionDialog" aria-labelledby="selectionTitle">
+<div class="dialogtop"><h2 id="selectionTitle"></h2><button id="selectionClose" aria-label="Закрыть" type="button">×</button></div>
+<p id="selectionStatus" role="status"></p>
+<div id="explanation" tabindex="0" hidden></div>
+<div id="notePreview" hidden>
+<label for="noteTitle">Имя заметки</label><input id="noteTitle" type="text" maxlength="120">
+<label for="noteFolder">Папка в хранилище</label>
+<input id="noteFolder" type="text" list="vaultFolders" placeholder="Корень хранилища" spellcheck="false">
+<datalist id="vaultFolders"></datalist>
+<label for="noteMarkdown">Предпросмотр Markdown</label><textarea id="noteMarkdown" rows="12"></textarea>
+<button id="writeObsidian" type="button" class="primary">Сохранить заметку</button>
+</div>
 </dialog>
 <div id="originalTip" role="tooltip" hidden></div></body></html>
