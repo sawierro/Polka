@@ -1653,7 +1653,7 @@ $('recommendModels').onclick=async()=>{
    const summary=model.quantization+' · VRAM от '+model.vram+' ГБ · RAM от '+model.ram+' ГБ · '+model.launch;
    const details=make('details');
    details.append(make('summary',model.name+(model.installed?' · установлена':' · нужна установка')),
-    make('p',summary),make('p',model.purpose),make('small',tag));
+    make('p',summary),make('p',model.purpose),make('small',tag+' · Ollama '+(model.profile.server||'версия неизвестна')+' · совместимость не проверена'));
    recommendations.append(details);
   }
   recommendations.hidden=$('saveModelSetup').hidden=false;

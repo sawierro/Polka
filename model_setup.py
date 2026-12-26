@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 
 import engine
+from llm import registry
 
 
 TASKS = {"explain": "Объяснение", "summary": "Саммари и ответ по книгам"}
@@ -69,9 +70,13 @@ def configure(data):
         raise ValueError("Неизвестное действие настройки моделей.")
     profile = stored_profile() if action == "get" else profile_from(data)
     detected = engine.models()
+    try:
+        version = engine.ollama('version',timeout=1).get('version') if detected.keys() & CATALOG.keys() else None
+    except (ValueError,AttributeError):
+        version = None
     response = {
         "profile": profile, "tasks": TASKS, "routers": ROUTERS,
-        "catalog": {tag: {**entry, "installed": tag in detected} for tag, entry in CATALOG.items()},
+        "catalog": {tag: {**entry, "installed": tag in detected, "profile":registry.profile(tag,detected.get(tag),version)} for tag, entry in CATALOG.items()},
     }
     if profile is not None:
         recommended, compatible = recommendations(profile)
@@ -100,13 +105,17 @@ def configure(data):
 
 
 def model_for(task, strong=False):
-    if strong is True:
-        return engine.STRONG
     profile = stored_profile()
+    if strong is True:
+        if profile and engine.STRONG not in recommendations(profile)[1]:
+            raise ValueError('Для выбранной модели требуется не менее 6 ГБ VRAM и 16 ГБ RAM.')
+        return engine.STRONG
     if profile is None:
         return engine.CHAT
     recommended, compatible = recommendations(profile)
     chosen = profile.get("overrides", {}).get(task)
+    if not compatible:
+        raise ValueError('Для заданного объёма памяти нет совместимой модели.')
     if chosen in compatible:
         return chosen
     selected = recommended[task]
