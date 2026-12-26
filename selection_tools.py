@@ -83,8 +83,12 @@ def explain(data):
     warning = ""
     if result["needs_more_context"] and can_expand:
         try:
-            result = explain_pass(model, {**context, "before": before, "after": after, "can_expand": False})
+            second = explain_pass(model, {**context, "before": before, "after": after, "can_expand": False})
             expanded = True
+            if second["text"].strip():
+                result = second
+            else:
+                warning = "Расширение не дало объяснения. Недостаточно материала."
         except ValueError:
             warning = "Повторный запрос с расширенным контекстом не завершился."
     if result["needs_more_context"] and not warning:
@@ -92,6 +96,7 @@ def explain(data):
     return {
         "text": result["text"] or "Для объяснения нужны дополнительные сведения.",
         "model": model, "context_expanded": expanded, "warning": warning,
+        "context_chars": len(before)+len(after) if expanded else len(context["before"])+len(context["after"]),
     }
 
 

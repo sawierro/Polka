@@ -423,7 +423,7 @@ function display(r){
    if(kw.has(part.toLowerCase().slice(0,5)))body.append(make('mark',part));else body.append(document.createTextNode(part))
   }
   body.id='excerpt-'+i;
-  selectable.set(body,{title:x.path.split('/').at(-1),source:x.path+' · '+x.loc});
+  selectable.set(body,{origin:'book',title:x.path.split('/').at(-1),source:x.path+' · '+x.loc});
   const expand=make('button');
   expand.type='button';
   expand.setAttribute('aria-controls',body.id);
@@ -1300,7 +1300,7 @@ function historyPage(sheet){
 
 const selectable=new WeakMap();
 function responseOrigin(question,model){
- return {title:question,source:'Вопрос: '+question+'\nМодель: '+(model||'не указана в истории')};
+ return {origin:'generated',title:question,source:'Вопрос: '+question+'\nМодель: '+(model||'не указана в истории')};
 }
 
 let selectionAction=null, selectionContextMenu=false, actionVersion=0, previewVault='',previewOperation;
@@ -1321,7 +1321,7 @@ function passageSelection(){
  after.selectNodeContents(body);
  after.setStart(range.endContainer,range.endOffset);
  return {
-  ...selectable.get(body),text,before:before.toString().slice(-1800),after:after.toString().slice(0,1800),
+  ...selectable.get(body),text,offset:before.toString().length,before:before.toString().slice(-1800),after:after.toString().slice(0,1800),
   strong:$('strongModel').checked
  };
 }
@@ -1421,9 +1421,16 @@ async function openSelectionAction(obsidian){
  try{
   if(!obsidian){
    explanationJob=crypto.randomUUID();
-   const response=await cloudRun('explain',{...action,operation:explanationJob});
+   const provider=await cloudProvider('explain');
    if(!current())return;
-   status.textContent=[response.model,response.context_expanded?'Контекст расширен':'',response.warning]
+   const local=provider==='local',limit=local?750:2400;
+   if(action.source.length>limit)throw Error('Поле «Источник» превышает '+limit+' символов.');
+   if(action.text.length>3500)throw Error('Выделите до 3500 символов.');
+   status.textContent=local?'Локально · до 650 символов с каждой стороны, при необходимости до 1800':
+    'Облако · один запрос с контекстом до 1800 символов с каждой стороны';
+   const response=await cloudRun('explain',{...action,operation:explanationJob},provider);
+   if(!current())return;
+   status.textContent=[response.model,local?'Соседний текст · '+response.context_chars+' симв.':'Один облачный запрос · соседний текст '+(action.before.length+action.after.length)+' симв.',response.context_expanded?'Контекст расширен':'',response.warning]
     .filter(Boolean).join(' · ');
    $('explanation').textContent=response.text;
    $('explanation').hidden=false;

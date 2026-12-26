@@ -99,6 +99,19 @@ class VaultTests(unittest.TestCase):
         self.assertTrue(result["warning"])
 
 class ExplanationTests(unittest.TestCase):
+    def test_empty_second_pass_preserves_first(self):
+        with patch.object(tools,'generate',side_effect=[
+            '{"text":"first","needs_more_context":true}',
+            '{"text":"","needs_more_context":true}']):
+            result=tools.explain(self.passage)
+            self.assertEqual(result['text'],'first')
+            self.assertTrue(result['warning'])
+
+    def test_reject_string_false(self):
+        with patch.object(tools,'generate',return_value='{"text":"x","needs_more_context":"false"}'):
+            with self.assertRaises(ValueError):
+                tools.explain(self.passage)
+
     passage = {"text": "формула", "before": "д" * 800, "after": "п" * 1000, "source": "стр. 1"}
 
     @patch.object(tools, "generate", return_value='{"text":"Объяснение","needs_more_context":false}')
