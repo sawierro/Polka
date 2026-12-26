@@ -562,10 +562,14 @@ $('export').onclick=()=>{
 buttons();refresh();loadModels();setInterval(()=>{if(!document.hidden)refresh()},1400);
 
 call('topics').then(r=>{
- if(r.chrome&&'Translator' in self)$('profile').value='chrome';
+ $('profile').value=Array.from($('profile').options).some(option=>option.value===localStorage.getItem('translationProfile'))
+  ?localStorage.getItem('translationProfile'):(r.chrome&&'Translator' in self?'chrome':'general');
  for(const name of r.topics)$('topic').add(new Option(name,name));
+ $('topic').value=r.topics.includes(localStorage.getItem('translationTopic'))?localStorage.getItem('translationTopic'):'';
 }).catch(fail);
 
+$('profile').onchange=()=>localStorage.setItem('translationProfile',$('profile').value);
+$('topic').onchange=()=>localStorage.setItem('translationTopic',$('topic').value);
 const englishRussian={sourceLanguage:'en',targetLanguage:'ru'};
 let browserTranslator;
 async function chromeTranslation(text,body){
@@ -617,34 +621,41 @@ $('translate').onclick=()=>{
  translateText(text);
 };
 const translationCache=new Map();
-function sentenceParts(text){
- const parts=[];
+function translationUnits(text){
+ const units=[];
  const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
+ let separator='';
+ function add(original,verbatim=false){
+  separator+=original.match(/^\s*/)[0];
+  const value=original.trim();
+  if(!value)return;
+  units.push({original:value,separator,verbatim});
+  separator=original.match(/\s*$/)[0];
+ }
  function addProse(value){
-  for(const entry of segmenter.segment(value)){
-   for(const piece of passages(entry.segment))parts.push({text:piece,verbatim:false});
-  }
+  for(const entry of segmenter.segment(value))add(entry.segment);
  }
  const blocks=/```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]/g;
  let offset=0;
  for(const match of text.matchAll(blocks)){
   addProse(text.slice(offset,match.index));
-  parts.push({text:match[0],verbatim:true});
+  add(match[0],true);
   offset=match.index+match[0].length;
  }
  addProse(text.slice(offset));
- return parts;
+ return units;
 }
-function aligned(target,translated,original){
+function aligned(target,translated,original,after=' '){
  const phrase=make('span',translated,'aligned');
  phrase.tabIndex=0;
  phrase.setAttribute('aria-label',translated+' · Оригинал: '+original);
- function show(){
+ function show(event){
   const tip=$('originalTip');
   tip.textContent=original;
   tip.hidden=false;
   tip.owner=phrase;
-  const rect=phrase.getBoundingClientRect();
+  const rect=Array.from(phrase.getClientRects()).find(r=>event?.clientY>=r.top&&event?.clientY<=r.bottom)
+   ||phrase.getBoundingClientRect();
   tip.style.left=Math.max(8,Math.min(rect.left,innerWidth-tip.offsetWidth-8))+'px';
   tip.style.top=Math.max(8,rect.top>tip.offsetHeight+12?rect.top-tip.offsetHeight-8:
     Math.min(rect.bottom+8,innerHeight-tip.offsetHeight-8))+'px';
@@ -652,65 +663,66 @@ function aligned(target,translated,original){
  function hide(){if($('originalTip').owner===phrase)$('originalTip').hidden=true}
  phrase.onmouseenter=phrase.onfocus=show;
  phrase.onmouseleave=phrase.onblur=hide;
- phrase.onclick=()=>{phrase.focus();show()};
+ phrase.onclick=event=>{phrase.focus();show(event)};
  phrase.onkeydown=e=>{if(e.key==='Escape')hide()};
- target.append(phrase,document.createTextNode(' '));
+ target.append(phrase);
+ if(after)target.append(document.createTextNode(after));
 }
 document.addEventListener('scroll',()=>{$('originalTip').hidden=true},true);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.aligned'))$('originalTip').hidden=true});
+async function translatedUnit(unit,{profile,topic,glossaryVersion},progress){
+ if(unit.verbatim)return {...unit,translation:unit.original};
+ const pieces=[];
+ let unchanged=false;
+ for(const piece of passages(unit.original)){
+  const cacheKey=JSON.stringify([profile,topic,glossaryVersion,piece]);
+  let value=glossaryVersion===null?null:translationCache.get(cacheKey);
+  if(!value){
+   const text=profile==='chrome'?await chromeTranslation(piece,progress):null;
+   value=text===null?await call('translate',{text:piece,profile,topic}):
+    await call('check-translation',{text:piece,translated:text,topic});
+   if(glossaryVersion!==null&&!value.original_used){
+    if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
+    translationCache.set(cacheKey,value);
+   }
+  }
+  unchanged||=value.original_used;
+  pieces.push(value.text);
+ }
+ return {...unit,unchanged,translation:pieces.join(' ')};
+}
+function appendTranslation(target,unit){
+ if(unit.separator)target.append(document.createTextNode(unit.separator));
+ if(unit.verbatim)target.append(document.createTextNode(unit.translation));
+ else aligned(target,unit.translation,unit.original,'');
+}
 async function translateText(text){
  if($('translate').disabled)return;
  if(!text)return hint('Выделите текст книги или введите его в поле вопроса.');
- const parts=sentenceParts(text);
- const topic=$('topic').value;
- const out=$('translation');
- const original=make('details');
- original.append(make('summary','Оригинал целиком'),make('p',text));
- out.replaceChildren(original,make('small','Наведите на предложение или коснитесь его, чтобы увидеть оригинал.'));
- const columns=make('div','','translations');
- const terms=make('p');
- out.append(columns,terms);
+ const progress=make('small','Перевожу…','translationStatus');
+ const body=make('p');
+ const settings={profile:$('profile').value,topic:$('topic').value};
+ $('translation').replaceChildren(body,progress);
  $('translate').disabled=true;
- const glossaryVersion=await call('topics').then(data=>data.glossary_version).catch(()=>null);
- const glossary={};
- async function renderTranslation(profile,label){
-  const panel=make('section'),body=make('p','Перевожу…');
-  const progress=make('small');
-  panel.append(make('strong',label),progress,body);
-  columns.append(panel);
-  let rendered=false;
-  for(const [index,{text:piece,verbatim}] of parts.entries()){
-   if(!rendered){body.replaceChildren();rendered=true}
-   if(verbatim){aligned(body,piece,piece);continue}
+ let skipped=0,firstError='';
+ try{
+  settings.glossaryVersion=await call('topics').then(data=>data.glossary_version).catch(()=>null);
+  for(const unit of translationUnits(text)){
    try{
-    const cacheKey=JSON.stringify([profile,topic,glossaryVersion,piece]);
-    let r=glossaryVersion===null?null:translationCache.get(cacheKey);
-    if(!r){
-     const translated=profile==='chrome'?await chromeTranslation(piece,progress):null;
-     r=translated===null?await call('translate',{text:piece,profile,topic}):
-        await call('check-translation',{text:piece,translated,topic});
-     if(glossaryVersion!==null&&!r.original_used){
-      if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
-      translationCache.set(cacheKey,r);
-     }
-    }
-    progress.textContent='';
-    aligned(body,r.text,piece);
-    if(r.warnings.length)panel.append(make('p','Фрагмент '+(index+1)+' оставлен в оригинале. '+r.warnings.join(' '),'translationWarning'));
-    Object.assign(glossary,r.terms);
-    terms.textContent=Object.entries(glossary).map(([a,b])=>a+' — '+b).join(' · ');
+    const translated=await translatedUnit(unit,settings,progress);
+    if(translated.unchanged)skipped++;
+    appendTranslation(body,translated);
    }catch(error){
-    progress.textContent='';
-    aligned(body,piece,piece);
-    panel.append(make('p','Фрагмент '+(index+1)+' оставлен в оригинале. '+error.message,'translationWarning'));
+    firstError||=error.message;
+    skipped++;
+    appendTranslation(body,{...unit,translation:unit.original});
    }
+   progress.textContent='Перевожу…';
   }
- }
- const jobs=[renderTranslation($('profile').value,$('profile').selectedOptions[0].text)];
- if($( 'compareTranslation' ).checked)jobs.push(renderTranslation('llm','Qwen 2.5 · 3B'));
- await Promise.allSettled(jobs);
- $('translate').disabled=false;
-};
+  progress.textContent=skipped?'Часть текста оставлена в оригинале. '+firstError:'';
+  progress.hidden=!skipped;
+ }finally{$('translate').disabled=false}
+}
 
 let desk,deskKey,deskQueue=Promise.resolve(),page='Цитаты';
 const pages={'Поиски':historyPage,'Цитаты':quotesPage,'Репетитор':tutorPage,'Редактор':editorPage,'Экзамен':examPage};
@@ -757,6 +769,9 @@ function showPage(name,open=true){
  $('sheet').replaceChildren(make('h3',name));
  pages[name]($('sheet'));
 }
+function translationText(pairs){
+ return pairs.map((pair,index)=>(pair.separator??(index?' ':''))+pair.translation).join('');
+}
 function quotesPage(sheet){
  if(!desk.quotes.length)sheet.append(make('p','Выделите текст в результатах поиска и нажмите «В цитаты».'));
  desk.quotes.forEach((x,i)=>{
@@ -764,37 +779,23 @@ function quotesPage(sheet){
   card.append(make('strong','['+(i+1)+'] '+x.path+' · '+x.loc),make('blockquote',x.original),
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{
-    const pairs=[];
-    const warnings=[];
-    const glossaryVersion=await call('topics').then(data=>data.glossary_version).catch(()=>null);
-    for(const [index,{text:piece,verbatim}] of sentenceParts(x.original).entries()){
-     let translation=piece;
-     if(!verbatim){
-      const cacheKey=JSON.stringify(['general','',glossaryVersion,piece]);
-      let r=glossaryVersion===null?null:translationCache.get(cacheKey);
-      if(!r){
-       r=await call('translate',{text:piece,profile:'general'});
-       if(glossaryVersion!==null&&!r.original_used){
-        if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
-        translationCache.set(cacheKey,r);
-       }
-      }
-      translation=r.text;
-      if(r.warnings.length)warnings.push('Фрагмент '+(index+1)+' оставлен в оригинале. '+r.warnings.join(' '));
-     }
-     pairs.push({original:piece,translation});
-    }
-    x.translationWarnings=warnings;
+    const session=desk, pairs=[];
+    const settings={profile:$('profile').value,topic:$('topic').value,
+     glossaryVersion:await call('topics').then(data=>data.glossary_version).catch(()=>null)};
+    const progress=make('small');
+    for(const unit of translationUnits(x.original))pairs.push(await translatedUnit(unit,settings,progress));
+    if(session!==desk)return;
+    x.translationWarnings=pairs.some(unit=>unit.unchanged)?['Часть текста оставлена в оригинале.']:[];
     x.alignment=pairs;
-    x.translation=pairs.map(pair=>pair.translation).join(' ');
+    x.translation=translationText(pairs);
     saveDesk();
     showPage(page);
    }),
    button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
-  if(x.alignment?.length&&x.translation===x.alignment.map(pair=>pair.translation).join(' ')){
+  if(x.alignment?.length&&x.translation===translationText(x.alignment)){
    for(const warning of x.translationWarnings||[])card.append(make('p',warning,'translationWarning'));
    const preview=make('p');
-   for(const pair of x.alignment)aligned(preview,pair.translation,pair.original);
+   x.alignment.forEach((pair,index)=>appendTranslation(preview,{...pair,separator:pair.separator??(index?' ':'')}));
    card.querySelector('blockquote').after(preview);
    card.querySelector('textarea').addEventListener('input',()=>preview.remove());
   }

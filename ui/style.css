@@ -45,7 +45,6 @@ dialog{background:var(--paper);max-width:520px;width:92vw;color:inherit;padding:
 .translator {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
 .translator select {max-width:100%;padding:7px;border-radius:6px;color:inherit;background:inherit}
 .translator option {color:#222;background:white}
-.translations {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px}
 #translation {display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 #translation p {margin:8px 0 14px}
 
@@ -173,3 +172,8 @@ input[type=checkbox]{accent-color:#097fe8}
 .projectBranch button{text-align:left;overflow-wrap:anywhere;flex:1}
 .projectBranch button[aria-current]{font-weight:700}
 .aligned{white-space:pre-wrap}
+
+#translation p:empty{display:none}
+#translation:empty{display:none}
+.translationStatus{color:var(--muted)}
+#settings label[for=profile],#settings label[for=topic]{display:block}

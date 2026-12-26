@@ -35,13 +35,6 @@
 <form id="search">
 <textarea id="query" rows="2" placeholder="Вопрос по книгам или отрывок для перевода EN → RU" aria-label="Тема или вопрос" maxlength="5000" required></textarea>
 <div class="translator">
-<select id="profile" aria-label="Модель перевода">
-<option value="general">Общий · Argos</option>
-<option value="medical">Инфекции и COVID-19 · TICO-19</option>
-<option value="chrome">Google · локально в Chrome</option>
-</select>
-<select id="topic" aria-label="Словарь"><option value="">Все темы</option></select>
-<label><input type="checkbox" id="compareTranslation" checked> Сравнить с Qwen</label>
 <button type="button" id="translate">Перевести EN → RU</button>
 </div>
 <output id="translation" aria-live="polite"></output>
@@ -92,6 +85,17 @@
 <div class="section"><h3>Ответ со ссылками</h3><p id="chatInfo"></p>
 <p>Локальная модель отвечает на русском по четырём наиболее релевантным фрагментам. Нажми номер ссылки, чтобы перейти к источнику. Инструкция по установке в README.md.</p>
 <button id="refresh">Проверить модели</button> <button id="openModelSetup" type="button">Подбор моделей</button></div>
+<div class="section"><h3>Перевод</h3>
+<label for="profile">Модель перевода</label>
+<select id="profile">
+<option value="general">Общий · Argos</option>
+<option value="medical">Инфекции и COVID-19 · TICO-19</option>
+<option value="llm">Qwen · локально</option>
+<option value="chrome">Google · локально в Chrome</option>
+</select>
+<label for="topic">Словарь</label>
+<select id="topic"><option value="">Все темы</option></select>
+</div>
 <div class="section"><h3>Obsidian</h3>
 <label for="vaultPath">Полный путь к локальному хранилищу</label>
 <input id="vaultPath" type="text" spellcheck="false" placeholder="Например, C:\Заметки">
