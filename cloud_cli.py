@@ -295,10 +295,10 @@ def make_prompt(route,data,files,originals=()):
                 "Если материала мало, прямо скажи об этом.")
         citations = None
     elif route == "tutor":
-        history = [{"вопрос":text(turn.get("input",""),3500),"ответ":text(turn.get("output",""),6000)}
+        history = [{"вопрос":text(turn.get("input","")[:3500],3500),"ответ":text(turn.get("output","")[:6000],6000)}
                    for turn in many(data.get("history",[]),3)]
         question = text(data["question"],750,required=True)
-        materials = {"вопрос или попытка":question,"история":history,
+        materials = {"исходная задача":text(data.get("original",question),750),"вопрос или попытка":question,"история":history,
                      "словарь":text(data.get("glossary") or "",5000),
                      "источники":reference_context(data.get("items",[]))}
         task = ("Работай как репетитор. Укажи первый конкретный шаг, который стоит проверить, "
@@ -352,7 +352,10 @@ class Dispatcher:
             if route in ("answer","synthesis"):
                 return {"answer":answer,"model":provider.label}
             if route=="tutor":
-                return {"text":answer,"input":document["question"],"output":answer,"model":provider.label,"warnings":[]}
+                warnings=["Облачная подсказка без локальной проверки."]
+                if any(len(x["output"])>6000 or len(x["input"])>3500 for x in document.get("history",[])):
+                    warnings.append("История сокращена.")
+                return {"text":answer,"input":document["question"],"output":answer,"model":provider.label,"warnings":warnings}
             return {"text":answer,"model":provider.label}
         finally:
             self.slots.release()

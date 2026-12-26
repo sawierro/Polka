@@ -1054,11 +1054,14 @@ function tutorPage(sheet){
  dictionary.append(make('summary','Словарь проекта'),field('glossary','Термин и перевод на каждой строке, например power = мощность критерия',desk,3));
  const reset=button('Новое занятие',()=>{
   desk.start=desk.turns.length;
+  desk.lesson=null;
+  desk.help='1';
   saveDesk();
   showPage(page);
   $('attempt').focus();
  });
- toolbar.append(model,label,reset);
+ const help=choice('help',{'1':'Наводящий вопрос','2':'Термин','3':'Правило','4':'Следующий шаг','5':'Аналогичный пример'});
+ toolbar.append(model,label,help,reset);
  sheet.append(toolbar,dictionary);
  const thread=make('div','','thread');
  const past=make('details');
@@ -1123,10 +1126,14 @@ function tutorPage(sheet){
     }
    }
    const sources=items.slice(0,2);
-   const answer=await cloudRun('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
+   if(run.state()!=='current')return;
+   const lesson=session.lesson||{id:crypto.randomUUID(),original:session.turns[session.start||0]?.question||question};
+   const answer=await cloudRun('tutor',{original:lesson.original,help:help.value,question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
     glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body),items:sources},provider);
    if(run.state()!=='current')return;
-   session.turns.push({...answer,question,sources,model:answer.model||model.value});
+   session.lesson=lesson;
+   if(session.turns.length-(session.start||0)>3)answer.warnings.push('Переданы последние три хода и исходная задача.');
+   session.turns.push({...answer,question,sources,lessonId:lesson.id,help:help.value,check,model:answer.model||model.value});
    session.question='';
    saveDesk();
    showPage(page);
