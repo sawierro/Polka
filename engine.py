@@ -66,6 +66,7 @@ def init():
         CREATE TABLE IF NOT EXISTS book_files(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,stamp TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY AUTOINCREMENT,book INTEGER REFERENCES books(id) ON DELETE CASCADE,loc TEXT,page INT,body TEXT);
         CREATE INDEX IF NOT EXISTS bybook ON chunks(book);
+        CREATE INDEX IF NOT EXISTS bybookpage ON chunks(book,page);
         CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title,loc,body,tokenize='porter unicode61');
         CREATE TRIGGER IF NOT EXISTS clean AFTER DELETE ON chunks BEGIN DELETE FROM words WHERE rowid=old.id; END;
         CREATE TABLE IF NOT EXISTS vec(id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,model TEXT,vec BLOB);
@@ -82,6 +83,9 @@ def init():
         CREATE INDEX IF NOT EXISTS reader_marks_book ON reader_marks(book,signature,page);
         CREATE TABLE IF NOT EXISTS reader_settings(id INTEGER PRIMARY KEY, theme TEXT);
         CREATE TABLE IF NOT EXISTS reader_ocr(signature TEXT, page INTEGER, text TEXT, PRIMARY KEY(signature,page));
+        CREATE TABLE IF NOT EXISTS reader_recovery(
+            signature TEXT, page INTEGER, pipeline TEXT, text TEXT, method TEXT, confidence REAL, partial INTEGER,
+            PRIMARY KEY(signature,page));
         CREATE TABLE IF NOT EXISTS reader_pdf_heading(
             signature TEXT, page INTEGER, title TEXT, depth INTEGER, offset INTEGER,
             PRIMARY KEY(signature,page,title));

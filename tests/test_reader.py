@@ -100,6 +100,29 @@ class ReaderStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"изменился"):
             self.request("open")
 
+    def test_pdf_recovery_keeps_partial_text_on_screen_and_caches_it(self):
+        useful=reader.reader_ocr.Text("Короткий заголовок", "tesseract", 72)
+        with patch.object(reader.reader_ocr,"tesseract_config",return_value=None), \
+                patch.object(reader.readers,"gpu_ocr_available",return_value=False), \
+                patch.object(reader,"extract_pdf_inputs",return_value=(useful,None,True,False)) as extract:
+            first=reader.pdf_page(self.path,self.data["signature"],1,False)
+            second=reader.pdf_page(self.path,self.data["signature"],1,False)
+        self.assertFalse(first["scan"])
+        self.assertTrue(first["partial"])
+        self.assertEqual(first["text"],"Короткий заголовок")
+        self.assertEqual(second,first)
+        extract.assert_called_once()
+
+    def test_indexed_page_removes_duplicate_chunk_overlap(self):
+        shared="Этот отрывок повторяется в начале следующего блока."
+        with engine.database() as con:
+            con.executemany("INSERT INTO chunks(book,loc,page,body) VALUES(?,?,?,?)",[
+                (self.data["id"],"Стр. 1",1,"Начало. "+shared),
+                (self.data["id"],"Стр. 1",1,shared+" Конец."),
+            ])
+            text=reader.indexed_page_text(con,self.data["id"],1)
+        self.assertEqual(text,"Начало. "+shared+" Конец.")
+
     def test_reindex_preserves_unsearchable_book_id(self):
         self.path.write_text("*****", encoding="utf-8")
         engine.index()

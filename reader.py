@@ -5,13 +5,12 @@ from functools import lru_cache
 import io
 import posixpath
 import re
-import shutil
-import subprocess
 from urllib.parse import unquote
 from zipfile import ZipFile
 
 import engine
 import readers
+import reader_ocr
 
 PAGE_SIZE = 2400
 THEMES = {"paper", "dark", "light"}
@@ -400,86 +399,156 @@ def reflow(text):
     return "\n\n".join(paragraphs)
 
 
-def render_pdf(page, *, for_ocr=False):
-    bitmap = page.render(scale=min(2.5, (2100 if for_ocr else 1600)/max(page.get_size())), grayscale=for_ocr)
+def rendered_page(page, *, for_ocr=False):
+    limits = (4, 2900) if for_ocr else (2.5, 1600)
+    bitmap = page.render(scale=min(limits[0], limits[1]/max(page.get_size())), grayscale=for_ocr)
     try:
-        out = io.BytesIO()
-        bitmap.to_pil().convert("L" if for_ocr else "RGB").save(out, format="PNG" if for_ocr else "JPEG", quality=88)
-        return out.getvalue()
+        # Detach the pixels before releasing the PDFium lock and bitmap.
+        return bitmap.to_pil().convert("L" if for_ocr else "RGB").copy()
     finally:
         bitmap.close()
 
 
-@lru_cache(maxsize=4)
-def tesseract_languages(executable):
-    out = subprocess.run([executable, "--list-langs"], capture_output=True, timeout=10, check=True).stdout
-    installed = set(out.decode("utf-8", errors="replace").splitlines())
-    return "+".join(language for language in ("rus", "eng") if language in installed)
-
-
-def recognize(path, page, number):
-    if readers.gpu_ocr_available():
-        try:
-            from scan_gpu import recognize as gpu_recognize
-            text = gpu_recognize(path, page, number)
-            if text.strip():
-                return text
-        except Exception:
-            # A configured GPU can still be unavailable to ONNX at runtime.
-            pass
-    executable = shutil.which("tesseract")
-    if executable:
-        try:
-            languages = tesseract_languages(executable)
-            if languages:
-                result = subprocess.run([executable, "stdin", "stdout", "-l", languages],
-                                        input=render_pdf(page, for_ocr=True), capture_output=True,
-                                        timeout=60, check=True)
-                return result.stdout.decode("utf-8", errors="replace")
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-    return ""
-
-
 @locked_pdf
-def pdf_page(path, signature, number, image):
+def pdf_image(path, number):
     import pypdfium2
     pdf = pypdfium2.PdfDocument(str(path))
     try:
         page = pdf[number-1]
         try:
-            if image:
-                return {"image": "data:image/jpeg;base64,"+base64.b64encode(render_pdf(page)).decode("ascii")}
-            with engine.database() as con:
-                cached = con.execute("SELECT text FROM reader_ocr WHERE signature=? AND page=?", (signature, number)).fetchone()
-            text_page = page.get_textpage()
+            image = rendered_page(page)
+        finally:
+            page.close()
+    finally:
+        pdf.close()
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=88)
+    return {"image": "data:image/jpeg;base64,"+base64.b64encode(out.getvalue()).decode("ascii")}
+
+
+def large_image(page):
+    import pypdfium2.raw as pdfium
+    width, height = page.get_size()
+    area = 0
+    try:
+        for image in page.get_objects(filter=(pdfium.FPDF_PAGEOBJ_IMAGE,), max_depth=3):
+            left, bottom, right, top = image.get_bounds()
+            area += max(0,right-left)*max(0,top-bottom)
+            if area >= width*height*.35:
+                return True
+    except (RuntimeError, ValueError):
+        pass
+    return False
+
+
+@locked_pdf
+def extract_pdf_inputs(path, number, previous, gpu, cpu):
+    """Use embedded text and optional GPU recognition under the PDFium lock."""
+    import pypdfium2
+    pdf = pypdfium2.PdfDocument(str(path))
+    try:
+        page = pdf[number-1]
+        try:
+            bounded = alternate = reader_ocr.Text()
+            layer = None
             try:
-                raw = text_page.get_text_bounded()
+                layer = page.get_textpage()
+                bounded = reader_ocr.Text(layer.get_text_bounded())
+            except (RuntimeError, ValueError, OSError):
+                pass
+            try:
+                mixed = bounded.metrics()[0] < 220 and large_image(page)
+                if bounded.complete() and not mixed:
+                    return bounded, None, False, False
+                if layer is not None:
+                    try:
+                        alternate = reader_ocr.Text(layer.get_text_range())
+                    except (RuntimeError, ValueError, OSError, AssertionError):
+                        pass
             finally:
-                text_page.close()
-            recognized = False
-            if len(LETTER.findall(raw)) < 35:
-                ocr = cached[0] if cached else recognize(path, page, number)
-                if len(LETTER.findall(ocr)) > len(LETTER.findall(raw)):
-                    raw, recognized = ocr, True
-                    if not cached:
-                        with engine.database() as con:
-                            con.execute("INSERT OR REPLACE INTO reader_ocr VALUES(?,?,?)", (signature, number, ocr))
-            text = reflow(raw)
-            image_needed = not text or not recognized and len(LETTER.findall(text)) < 12
-            headings = [entry(title, depth, number, utf16(text[:offset]))
-                        for title, depth, offset in inferred(text)]
-            if headings:
-                with engine.database() as con:
-                    con.executemany("INSERT OR REPLACE INTO reader_pdf_heading VALUES(?,?,?,?,?)",
-                                    [(signature, number, item["title"], item["depth"], item["offset"])
-                                     for item in headings])
-            return {"text": text, "scan": image_needed, "ocr": recognized, "headings": headings}
+                if layer is not None:
+                    layer.close()
+            candidate = reader_ocr.prefer(bounded, alternate, previous)
+            if gpu and (not candidate.complete() or mixed and candidate.metrics()[0] < 180):
+                try:
+                    from scan_gpu import recognize
+                    gpu_text = reader_ocr.Text(recognize(path,page,number),"paddle")
+                    candidate = reader_ocr.prefer(candidate,gpu_text)
+                except Exception:
+                    # An unavailable CUDA provider must not prevent CPU recovery.
+                    pass
+            # A small layer over a scan can be just a heading or a running footer.
+            # Run the CPU engine too if such a page hasn't yielded a substantial body.
+            raster = None
+            if cpu and (not candidate.complete() or mixed and candidate.metrics()[0] < 180):
+                try:
+                    raster = rendered_page(page, for_ocr=True)
+                except (RuntimeError, ValueError, OSError):
+                    pass
+            incomplete_layer = mixed and candidate.metrics()[0] < 180
+            return candidate, raster, mixed or not bounded.complete(), incomplete_layer
         finally:
             page.close()
     finally:
         pdf.close()
 
+
+def indexed_page_text(con, book, number):
+    if book is None:
+        return ""
+    text = ""
+    for row in con.execute("SELECT body FROM chunks WHERE book=? AND page=? ORDER BY id", (book,number)):
+        chunk = " ".join(row["body"].split())
+        if not chunk:
+            continue
+        overlap = next((size for size in range(min(len(text),len(chunk),200),24,-1)
+                        if text.endswith(chunk[:size])),0)
+        if overlap:
+            text += chunk[overlap:]
+        else:
+            text += ("\n\n" if text else "")+chunk
+    return text
+
+
+def pdf_page(path, signature, number, image, *, book=None):
+    if image:
+        return pdf_image(path,number)
+    cpu = reader_ocr.tesseract_config()
+    gpu = readers.gpu_ocr_available()
+    pipeline = f"2:{int(gpu)}:{cpu!r}"
+    with engine.database() as con:
+        recovered = con.execute(
+            "SELECT pipeline,text,method,confidence,partial FROM reader_recovery WHERE signature=? AND page=?",
+            (signature,number)).fetchone()
+        cached = recovered if recovered and recovered["pipeline"]==pipeline else None
+        if not cached:
+            legacy = con.execute("SELECT text FROM reader_ocr WHERE signature=? AND page=?",(signature,number)).fetchone()
+            indexed = indexed_page_text(con,book,number)
+    if cached:
+        result = reader_ocr.Text(cached["text"],cached["method"],cached["confidence"])
+        partial = bool(cached["partial"])
+    else:
+        previous = reader_ocr.prefer(
+            reader_ocr.Text(recovered["text"],recovered["method"],recovered["confidence"]) if recovered else reader_ocr.Text(),
+            reader_ocr.Text(legacy["text"],"legacy") if legacy else reader_ocr.Text(),
+            reader_ocr.Text(indexed,"index"),
+        )
+        result, raster, attempted, incomplete_layer = extract_pdf_inputs(path,number,previous,gpu,cpu)
+        if raster is not None:
+            result = reader_ocr.recover(raster,cpu,result)
+        partial = attempted and (not result.complete() or incomplete_layer and result.metrics()[0] < 180)
+        # A failed attempt can be retried by reopening the page, e.g. after installing OCR.
+        if (attempted or result.ocr) and result.readable():
+            with engine.database() as con:
+                con.execute("INSERT OR REPLACE INTO reader_recovery VALUES(?,?,?,?,?,?,?)",
+                            (signature,number,pipeline,result.value,result.method,result.confidence,int(partial)))
+    text = reflow(result.value) if result.readable() else ""
+    headings = [entry(title,depth,number,utf16(text[:offset])) for title,depth,offset in inferred(text)]
+    if headings:
+        with engine.database() as con:
+            con.executemany("INSERT OR REPLACE INTO reader_pdf_heading VALUES(?,?,?,?,?)",
+                            [(signature,number,item["title"],item["depth"],item["offset"]) for item in headings])
+    return {"text":text,"scan":not bool(text),"ocr":result.ocr and bool(text),"partial":partial,"headings":headings}
 
 def pdf_fallback_toc(book, signature, pages):
     with engine.database() as con:
@@ -554,7 +623,7 @@ def handle(data):
     number = integer(data.get("page"), 1, total)
     if action in ("page", "image", "headings"):
         if pdf:
-            result = pdf_page(path, signature, number, action == "image")
+            result = pdf_page(path,signature,number,action=="image",book=book)
             return {"headings": result["headings"]} if action == "headings" else result
         if action != "page":
             raise ValueError("У файла нет изображения страницы.")

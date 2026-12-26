@@ -161,10 +161,23 @@
   queueProgress(progress());
  }
 
+ function quoteOffset(text,mark){
+  if(!mark.quote)return mark.start;
+  if(text.slice(mark.start,mark.end)===mark.quote)return mark.start;
+  let best=-1;
+  for(let offset=text.indexOf(mark.quote);offset!==-1;offset=text.indexOf(mark.quote,offset+mark.quote.length)){
+   if(best===-1||Math.abs(offset-mark.start)<Math.abs(best-mark.start))best=offset;
+  }
+  return best;
+ }
+
  function paintText(session){
   const text=session.text;
-  const marks=session.marks.filter(mark=>mark.page===session.page&&mark.quote&&mark.end>mark.start
-   &&text.slice(mark.start,mark.end)===mark.quote);
+  const marks=session.marks.filter(mark=>mark.page===session.page&&mark.quote)
+   .map(mark=>{
+    const start=quoteOffset(text,mark);
+    return {...mark,start,end:start+mark.quote.length};
+   }).filter(mark=>mark.start>=0);
   body.replaceChildren();
   let end=0;
   for(const mark of marks.sort((a,b)=>a.start-b.start||b.end-a.end)){
@@ -228,6 +241,10 @@
   if(panel==='contents')renderContents();
  }
 
+ function pageTextStatus(session){
+  return session.partial?'Доступна часть текста. Сверить её можно с оригиналом.':
+   session.ocr?'Текст распознан автоматически.':'';
+ }
  function imageFor(session,number){
   if(session.image?.page===number)return Promise.resolve(session.image.url);
   return request(session.book,'image',{page:number}).then(data=>{
@@ -260,6 +277,7 @@
    session.text=result.text||'';
    session.scan=result.scan;
    session.ocr=result.ocr;
+   session.partial=result.partial;
    mergeHeadings(session,result.headings);
    paintText(session);
    if(result.scan&&session.pdf){
@@ -275,11 +293,10 @@
     await new Promise(resolve=>requestAnimationFrame(resolve));
     if(active!==session||version!==session.version)return;
    }
-   status.textContent=result.scan?'Текст не распознан полностью. Показано изображение страницы.':
-    result.ocr?'Текст распознан автоматически.':'';
+   status.textContent=result.scan?'Не найден читаемый текст. Показано изображение страницы.':
+    pageTextStatus(session);
    const headingOffset=heading?result.headings?.find(item=>item.title===heading)?.offset:undefined;
-   const anchorOffset=anchor?.quote&&session.text.slice(anchor.start,anchor.end)!==anchor.quote?
-    session.text.indexOf(anchor.quote):(headingOffset??offset);
+   const anchorOffset=anchor?quoteOffset(session.text,anchor):(headingOffset??offset);
    if(anchorOffset>0)goOffset(anchorOffset);
    else if(excerpt){
     const start=session.text.indexOf(excerpt.trim().split(/\s+/).slice(0,6).join(' '));
@@ -415,7 +432,7 @@
     session.mode='text';
     image.hidden=true;
     body.hidden=false;
-    status.textContent=session.ocr?'Текст распознан автоматически.':'';
+    status.textContent=pageTextStatus(session);
    }else{
     const url=await imageFor(session,session.page);
     if(active!==session||version!==session.version)return;
