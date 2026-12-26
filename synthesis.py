@@ -114,10 +114,10 @@ def review_batch(model, question, group, full):
             part = expected.get(entry["id"])
             if part is None or any(not isinstance(entry.get(k), str) for k in ("text", "quote", "topic")):
                 continue
-            quote = normalized(entry["quote"])
+            quote = entry["quote"].strip()
             text = clean_text(entry["text"])
-            if (not quote or quote not in normalized(part["passage"]) or not russian(text)
-                    or numeric_values(text) - numeric_values(part["passage"])):
+            if (not quote or quote not in part["passage"] or not russian(text)
+                    or numeric_values(text) - numeric_values(quote)):
                 continue
             notes[part["id"]] = {**part, "text": text, "quote": quote, "topic": entry["topic"][:120]}
         pending = [part for part in pending if part["id"] not in notes]
@@ -126,7 +126,7 @@ def review_batch(model, question, group, full):
         if not attempt:
             prompt += " Верни все запрошенные id. Копируй подтверждающую цитату дословно. Используй русский текст и числа только из части."
     for part in pending:
-        quote = normalized(part["passage"])
+        quote = part["passage"].strip()
         cutoff = 420 if full else 220
         if len(quote) > cutoff:
             quote = quote[:cutoff].rsplit(" ", 1)[0] or quote[:cutoff]
@@ -293,7 +293,7 @@ def chapter_paragraphs(model, question, title, group, continuity, stage, heading
                         or any(type(key) is not int or key not in by_id for key in ids)
                         or re.search(r"^\s*(?:[#*>-]\s|\d+[.)]\s)", text, re.M)):
                     break
-                numbers = numeric_values(" ".join(by_id[key]["quote"]+" "+by_id[key]["idea"] for key in ids))
+                numbers = numeric_values(" ".join(by_id[key]["quote"] for key in ids))
                 if numeric_values(text).keys() - numbers.keys():
                     break
                 used.update(ids)

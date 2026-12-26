@@ -473,7 +473,15 @@ function display(r){
   };
   acts.append(copy,translate,quote);a.append(head,body,acts);$('sources').append(a);
  }
+ $('answerEvidence')?.remove();
  renderReferences($('answer'),r.answer||'');
+ if(r.answer){
+  const proof=make('details');
+  proof.append(make('summary',(r.answerModel||'Ответ')+' · '+(r.evidence?.length?'Цитаты к утверждениям':'Опора утверждений не проверена')));
+  for(const item of r.evidence||[])proof.append(make('blockquote','['+item.source+'] '+item.quote));
+  $('answer').after(proof);
+  proof.id='answerEvidence';
+ }
  if(r.answer)selectable.set($('answer'),responseOrigin(r.question,r.answerModel));
  else selectable.delete($('answer'));
  showDigest(r);
@@ -574,6 +582,7 @@ $('search').onsubmit=async ev=>{
     const data=await cloudRun('answer',{result:r,strong});
     r.answer=data.answer;
     r.answerModel=data.model;
+    r.evidence=data.evidence;
    }
    catch(e){r.warning=(r.warning+' '+e.message).trim()}
    if(result===r)display(r)

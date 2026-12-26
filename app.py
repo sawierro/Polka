@@ -193,8 +193,9 @@ class Handler(BaseHTTPRequestHandler):
             import model_setup
             model=model_setup.model_for('summary',d.get('strong'))
             if self.path=='/answer':
-                answer,used_model=e.answer_with_model(d['result'],model)
-                result={'answer':answer,'model':used_model}
+                evidence=[]
+                answer,used_model=e.answer_with_model(d['result'],model,evidence)
+                result={'answer':answer,'model':used_model,'evidence':evidence}
             else:
                 import synthesis
                 result={'answer':synthesis.compose(d['result'],model,d['detail']),'model':model}

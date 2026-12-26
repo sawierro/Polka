@@ -20,7 +20,7 @@ class ExampleService(BaseHTTPRequestHandler):
             assert body['stream'] is False
             data=json.loads(body['messages'][1]['content'])
             assert data['passages'][0]['id']==1
-            self.reply({'done':True,'done_reason':'stop','message':{'role':'assistant','content':json.dumps({'facts':[{'text':'Тест ответа.','source':1}]})}})
+            self.reply({'done':True,'done_reason':'stop','message':{'role':'assistant','content':json.dumps({'facts':[{'text':'Тест ответа.','source':1,'quote':data['passages'][0]['text']}]})}})
 
 class Tests(unittest.TestCase):
     def setUp(self):

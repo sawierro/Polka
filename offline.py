@@ -97,7 +97,8 @@ def summarize(result):
             candidates = [item["body"][:500]]
         best = max(candidates,key=lambda s:len(terms.intersection(tokens(s))))
         if re.search("[A-Za-z]{3}",best) and not re.search("[А-Яа-я]",best):
-            best = translate(best)
+            best = checked_translation(best,translate(best))["text"]
+        best = re.sub(r"\[\d+\]",lambda m:"\\"+m[0],best)
         lines.append(f"{best.strip()} [{i}]")
     return "Выдержки из книг (английские фрагменты переведены автоматически)\n"+"\n\n".join(lines)
 
