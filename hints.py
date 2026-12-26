@@ -27,7 +27,7 @@ def compose(messages, model, check, english):
         response=engine.generate_local('generate',{
             'model':model,'raw':True,'stream':False,
             'prompt':prompt+'<|im_start|>assistant\n'+start,
-            'options':{'stop':['?'],'num_ctx':4096,'temperature':0,'num_predict':48}
+            'options':{'stop':['?'],'num_ctx':8192,'temperature':0,'num_predict':48}
         },timeout=480)
         body=response['response'].strip()
         if response.get('done_reason')=='length':

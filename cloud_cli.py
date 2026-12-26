@@ -13,7 +13,7 @@ import tempfile
 import threading
 import tomllib
 
-import generation
+from llm import validation as generation, gateway
 import engine
 import readers
 
@@ -339,7 +339,8 @@ class Dispatcher:
             # Provider settings can change while a large attachment is being extracted.
             if preference_snapshot() != (revision,choices):
                 raise ValueError("Провайдер этой задачи изменился. Повторите действие.")
-            answer = invoke(key,prompt,originals,guard=(revision,choices))
+            answer = gateway.call(key,prompt,180,
+                lambda timeout:invoke(key,prompt,originals,guard=(revision,choices),timeout=timeout))
             coverage = [f["покрытие"] for f in files if "покрытие" in f]
             if coverage:
                 answer = "\n".join(coverage)+"\n"+answer
@@ -385,6 +386,7 @@ def run_cli(args, cwd, env, *, prompt="", timeout=180, guard=None):
                     raise ValueError("Провайдер этой задачи изменился. Обновите выбор.")
                 result = subprocess.Popen(args,cwd=cwd,env=env,stdin=subprocess.PIPE,
                                           stdout=output,stderr=errors)
+            if guard is not None:gateway.sent()
             with result:
                 try:
                     result.communicate(prompt.encode("utf-8"),timeout=timeout)
@@ -540,7 +542,7 @@ def extract_answer(key, stdout):
     return answer if complete and isinstance(answer,str) else ""
 
 
-def invoke(key,prompt,originals=(),*,guard=None):
+def invoke(key,prompt,originals=(),*,guard=None,timeout=180):
     provider = PROVIDERS[key]
     prefix = command_prefix(provider)
     if prefix is None:
@@ -550,7 +552,7 @@ def invoke(key,prompt,originals=(),*,guard=None):
         cwd = Path(directory)
         check_account(key,prefix,cwd,env)
         args, stdin = invocation(key,cwd,prompt,originals)
-        code, stdout, stderr = run_cli([*prefix,*args],cwd,env,prompt=stdin,guard=guard)
+        code, stdout, stderr = run_cli([*prefix,*args],cwd,env,prompt=stdin,guard=guard,timeout=timeout)
     answer = extract_answer(key,stdout)
     if code or not isinstance(answer,str) or not answer.strip():
         diagnostic = (stderr+" "+stdout[:8000]).lower()

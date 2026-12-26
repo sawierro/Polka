@@ -1,5 +1,6 @@
 """Validation boundary for non-streaming Ollama responses."""
 import json
+from . import gateway
 
 
 def unique_object(pairs):
@@ -45,6 +46,7 @@ def local_call(transport,endpoint,request,timeout):
     if (len(matches)!=1 or not matches[0].get('digest') or matches[0].get('remote_host')
             or matches[0].get('remote_model')):
         raise ValueError('Локальность модели не подтверждена. Проверьте установку модели в Ollama.')
+    gateway.sent()
     reply = transport(endpoint,request,timeout=timeout)
     if (not isinstance(reply,dict) or reply.get('done') is not True or reply.get('done_reason')!='stop'
             or reply.get('model',model)!=model or reply.get('error')):

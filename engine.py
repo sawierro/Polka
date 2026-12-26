@@ -4,7 +4,7 @@ import urllib.request, urllib.error
 from pathlib import Path
 from array import array
 from contextlib import contextmanager
-import generation
+from llm import validation as generation, gateway
 import readers
 import excerpts
 
@@ -39,7 +39,8 @@ def ollama(endpoint,body=None,timeout=4):
     except (OSError,ValueError) as ex:raise ValueError('Нет ответа от локального Ollama. Проверь запуск и модели.') from ex
 
 def generate_local(endpoint,body,timeout):
-    return generation.local_call(ollama,endpoint,body,timeout)
+    return gateway.call("ollama",body,timeout,
+                        lambda seconds:generation.local_call(ollama,endpoint,body,seconds))
 
 def models():
     ready = {}
@@ -526,7 +527,7 @@ def translate_llm(text, topic, terms, *, strict=False):
         prompt += " Тема: " + topic + "."
     messages = [{"role":"system","content":prompt},{"role":"user","content":text}]
     result = generate_local("chat",{"model":CHAT,"messages":messages,"stream":False,
-                    "options":{"temperature":0,"num_ctx":4096,"num_gpu":99,"num_predict":900}},timeout=360)
+                    "options":{"temperature":0,"num_ctx":8192,"num_gpu":99,"num_predict":900}},timeout=360)
     translated = result["message"]["content"].strip()
     if translated.startswith(text):
         translated = translated[len(text):].lstrip(" \n:—")
@@ -546,7 +547,7 @@ def source_text(con,item):
 
 
 def inference_options(model):
-    options={'temperature':0,'num_ctx':4096,'num_gpu':99}
+    options={'temperature':0,'num_ctx':8192,'num_gpu':99}
     if model==STRONG:
         options.update(num_gpu=16,num_batch=128,num_thread=4)
     return options

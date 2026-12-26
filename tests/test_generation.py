@@ -26,7 +26,7 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(study.generate([]),"Ответ")
 
     def test_strict_json(self):
-        from generation import strict_json
+        from llm.validation import strict_json
         for invalid in ('{}{}','{"x":0,"x":1}','NaN'):
             with self.assertRaises(ValueError):
                 strict_json(invalid)

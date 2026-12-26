@@ -19,7 +19,7 @@ def generate(messages, model=engine.CHAT, limit=850):
         raise ValueError('Неизвестная модель')
     request = {
         'model': model, 'messages': messages, 'stream': False, 'think': False,
-        'options': {'num_ctx': 4096, 'temperature': 0.15, 'num_predict': limit}
+        'options': {'num_ctx': 8192, 'temperature': 0.15, 'num_predict': limit}
     }
     response = engine.generate_local('chat',request,timeout=480)
     text = response['message']['content'].strip()

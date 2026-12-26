@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote, quote
 import engine as e
 import readers
+from llm import gateway
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
@@ -68,6 +69,10 @@ class Handler(BaseHTTPRequestHandler):
             except (KeyError,ValueError,OSError,InterruptedError):return self.denied()
         self.send_data({'error':'Страница не найдена'},code=404)
     def do_POST(self):
+        with gateway.operation():
+            self.handle_post()
+
+    def handle_post(self):
         if not self.authorized():return self.denied()
         try:
             n=int(self.headers.get('Content-Length','0'))
@@ -95,7 +100,9 @@ class Handler(BaseHTTPRequestHandler):
             limit=12<<20 if self.path=='/cloud' else 2<<20
             if not 0<n<limit:raise ValueError('Некорректный размер запроса')
             d=json.loads(self.rfile.read(n))
-            if self.path=='/cloud':
+            if self.path=='/diagnostics':
+                result={'events':gateway.diagnostics(d.get('operation'))}
+            elif self.path=='/cloud':
                 import cloud_cli
                 result=cloud_cli.handle(self.server.cloud_dispatcher,d)
             elif self.path=='/tutor-query':
@@ -183,7 +190,10 @@ class Handler(BaseHTTPRequestHandler):
             else:raise ValueError('Неизвестный запрос')
             self.send_data(result)
         except (BrokenPipeError,ConnectionResetError):pass
-        except Exception as ex:self.send_data({'error':str(ex)[:450]},code=400)
+        except Exception as ex:
+            code=gateway.current.get().id
+            message=str(ex)[:450] if type(ex) is ValueError else 'Не удалось выполнить операцию. Проверьте данные.'
+            self.send_data({'error':message+' · '+code[:8],'operation':code},code=400)
 
 class LibraryServer(ThreadingHTTPServer):
     def serve_forever(self,poll_interval=0.5):
