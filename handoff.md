@@ -60,3 +60,6 @@ generation.py, engine.py, study.py, hints.py, selection_tools.py, synthesis.py. 
 
 ### 08. Финал CLI
 cloud_cli.py, tests/test_cloud_cli.py. Для Codex нужен turn.completed, для Claude — успешный result. Неоднозначные события и некорректный UTF-8 отвергаются. python -m unittest tests.test_cloud_cli — 14 прошли на заглушках. Потоковое ограничение вывода и отмена ещё нужны. До подтверждения версий при откате выбрать local для всех задач.
+
+### 09. Изменение провайдера
+cloud_cli.py сохраняет ревизию настроек, сверяет её под блокировкой до Popen, отпускает блокировку перед ожиданием. ui/cloud.js передаёт ревизию. PDF включает покрытие. python -m unittest tests.test_cloud_cli — 15 прошли, включая A → local → A при проверке входа и PDF 1/2. node --check ui/cloud.js прошёл. Откат — выбрать local, вернуть клиент и сервер вместе. Нужен журнал однократной доставки.

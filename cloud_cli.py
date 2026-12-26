@@ -68,16 +68,28 @@ def command_prefix(provider):
     return [str(launcher)]
 
 
-def preferences():
+settings_lock = threading.RLock()
+
+
+def preference_snapshot():
     path = engine.STATE/"cloud-providers.json"
     try:
         values = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         values = {}
-    return {task: values.get(task) if values.get(task) in PROVIDERS else "local" for task in TASKS}
+    return values.get("_revision",0), {task: values.get(task) if values.get(task) in PROVIDERS else "local" for task in TASKS}
+
+
+def preferences():
+    return preference_snapshot()[1]
 
 
 def save_preferences(data):
+    with settings_lock:
+        return write_preferences(data)
+
+
+def write_preferences(data):
     choices = data.get("providers")
     if (not isinstance(choices, dict) or set(choices) != set(TASKS)
             or any(not isinstance(name,str) or name not in {*PROVIDERS,"local"} for name in choices.values())):
@@ -86,7 +98,7 @@ def save_preferences(data):
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=engine.STATE, delete=False) as stream:
             temp = Path(stream.name)
-            json.dump(choices,stream,ensure_ascii=False)
+            json.dump(dict(choices,_revision=preference_snapshot()[0]+1),stream,ensure_ascii=False)
         temp.replace(engine.STATE/"cloud-providers.json")
     finally:
         if temp:
@@ -95,7 +107,8 @@ def save_preferences(data):
 
 
 def settings():
-    return {"selected":preferences(),"tasks":TASKS,"providers":{
+    revision,choices = preference_snapshot()
+    return {"selected":choices,"revision":revision,"tasks":TASKS,"providers":{
         key: {"label":p.label,"cli":p.cli,"login":p.login,"docs":p.docs,"installed":bool(command_prefix(p)),"binary":p.binary}
         for key,p in PROVIDERS.items()}}
 
@@ -153,6 +166,7 @@ def snapshot_document(path,name,ext,signature,remaining):
         if total > 350:
             raise ValueError(f"Для «{name}» выберите найденные отрывки вместо книги целиком (больше 350 страниц).")
 
+        missing = set(range(1,total+1))
         pipeline = reader.recovery_pipeline(readers.gpu_ocr_available(), reader.reader_ocr.tesseract_config())
 
         def pieces():
@@ -164,6 +178,7 @@ def snapshot_document(path,name,ext,signature,remaining):
                     candidate = cached[0] if cached else ""
                     if len(candidate)>len(body) and (cached or len(body.strip())<120):
                         body = candidate
+                    if body.strip():missing.discard(page)
                     yield location,body
     else:
         def pieces():
@@ -180,7 +195,12 @@ def snapshot_document(path,name,ext,signature,remaining):
             blocks.append(part)
     if not blocks:
         raise ValueError(f"В «{name}» не найден читаемый текст. Сначала распознайте нужные страницы в читалке.")
-    return {"имя":name,"текст":"\n\n".join(blocks)}
+    document = {"имя":name,"текст":"\n\n".join(blocks)}
+    if ext==".pdf":
+        document["покрытие"] = f"{name} · прочитано {total-len(missing)} из {total}"
+        if missing:
+            document["покрытие"] += ", пропущены страницы "+", ".join(map(str,sorted(missing)))
+    return document
 
 
 @dataclass(frozen=True)
@@ -304,7 +324,8 @@ class Dispatcher:
         key = data.get("provider")
         if not isinstance(route,str) or route not in ROUTES or not isinstance(key,str) or key not in PROVIDERS:
             raise ValueError("Выберите задачу и облачного провайдера.")
-        if preferences()[ROUTES[route]] != key:
+        revision,choices = preference_snapshot()
+        if choices[ROUTES[route]] != key or data.get("revision",revision)!=revision:
             raise ValueError("Провайдер этой задачи изменился. Повторите действие.")
         if not self.slots.acquire(blocking=False):
             raise ValueError("Уже выполняются два облачных запроса. Дождитесь ответа.")
@@ -316,9 +337,12 @@ class Dispatcher:
             files,originals = attachments(data,provider)
             prompt,citations = make_prompt(route,document,files,originals)
             # Provider settings can change while a large attachment is being extracted.
-            if preferences()[ROUTES[route]] != key:
+            if preference_snapshot() != (revision,choices):
                 raise ValueError("Провайдер этой задачи изменился. Повторите действие.")
-            answer = invoke(key,prompt,originals)
+            answer = invoke(key,prompt,originals,guard=(revision,choices))
+            coverage = [f["покрытие"] for f in files if "покрытие" in f]
+            if coverage:
+                answer = "\n".join(coverage)+"\n"+answer
             if citations is not None:
                 # Keep unsupported source numbers visible as plain text.
                 answer = re.sub(r"(?<!\\)\[(\d+)\]",
@@ -353,11 +377,21 @@ def cli_environment(key):
     return env
 
 
-def run_cli(args, cwd, env, *, prompt="", timeout=180):
+def run_cli(args, cwd, env, *, prompt="", timeout=180, guard=None):
     try:
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-            result = subprocess.run(args,cwd=cwd,env=env,input=prompt.encode("utf-8"),stdout=output,
-                                    stderr=errors,timeout=timeout,check=False)
+            with settings_lock:
+                if guard is not None and preference_snapshot()!=guard:
+                    raise ValueError("Провайдер этой задачи изменился. Обновите выбор.")
+                result = subprocess.Popen(args,cwd=cwd,env=env,stdin=subprocess.PIPE,
+                                          stdout=output,stderr=errors)
+            with result:
+                try:
+                    result.communicate(prompt.encode("utf-8"),timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    result.kill()
+                    result.communicate()
+                    raise
             if output.tell() > 4 << 20:
                 raise ValueError("Ответ CLI превысил 4 МиБ.")
             output.seek(0)
@@ -506,7 +540,7 @@ def extract_answer(key, stdout):
     return answer if complete and isinstance(answer,str) else ""
 
 
-def invoke(key,prompt,originals=()):
+def invoke(key,prompt,originals=(),*,guard=None):
     provider = PROVIDERS[key]
     prefix = command_prefix(provider)
     if prefix is None:
@@ -516,7 +550,7 @@ def invoke(key,prompt,originals=()):
         cwd = Path(directory)
         check_account(key,prefix,cwd,env)
         args, stdin = invocation(key,cwd,prompt,originals)
-        code, stdout, stderr = run_cli([*prefix,*args],cwd,env,prompt=stdin)
+        code, stdout, stderr = run_cli([*prefix,*args],cwd,env,prompt=stdin,guard=guard)
     answer = extract_answer(key,stdout)
     if code or not isinstance(answer,str) or not answer.strip():
         diagnostic = (stderr+" "+stdout[:8000]).lower()
@@ -535,7 +569,8 @@ def handle(dispatcher,data):
     if action=="settings":
         return settings()
     if action=="save":
-        return {"selected":save_preferences(data)}
+        with settings_lock:
+            return {"selected":save_preferences(data),"revision":preference_snapshot()[0]}
     if action=="run":
         return dispatcher.run(data)
     raise ValueError("Неизвестная облачная команда.")

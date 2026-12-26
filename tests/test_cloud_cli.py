@@ -11,6 +11,16 @@ import engine
 
 
 class CloudDispatchTests(unittest.TestCase):
+    def test_change_and_restore_during_login(self):
+        self.configured(explain="codex")
+        def changed(*args):
+            self.configured(explain="local")
+            self.configured(explain="codex")
+        with patch.object(cli,"check_account",side_effect=changed),patch.object(cli.subprocess,"Popen") as process:
+            with self.assertRaisesRegex(ValueError,"Провайдер"):
+                self.run_cloud()
+            process.assert_not_called()
+
     def test_replacement_after_validation_does_not_reach_provider(self):
         import reader
         self.configured(explain="codex")
@@ -52,9 +62,10 @@ class CloudDispatchTests(unittest.TestCase):
         def pages(snapshot,*args):
             path.write_bytes(b"replacement B")
             yield "1",snapshot.read_text(),1
-        with patch.object(reader.reader_ocr,"tesseract_config",return_value=None),patch.object(reader,"pdf_info",return_value=(1,[])),patch.object(cli.readers,"pdf",side_effect=pages):
+        with patch.object(reader.reader_ocr,"tesseract_config",return_value=None),patch.object(reader,"pdf_info",return_value=(2,[])),patch.object(cli.readers,"pdf",side_effect=pages):
             result = cli.book_document(dict(id=row[0],signature=signature),10000)
             self.assertEqual(result["текст"],"1\nsynthetic pdf A")
+            self.assertIn("1 из 2",result["покрытие"])
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -180,7 +191,7 @@ class CloudAdaptersTests(unittest.TestCase):
             "grok":'{"text":"Ответ"}',
         }
         seen=[]
-        def execute(args,cwd,env,*,prompt="",timeout=180):
+        def execute(args,cwd,env,*,prompt="",timeout=180,guard=None):
             seen.append((args,prompt,env))
             key=args[0]
             if key=="codex" and "status" in args:

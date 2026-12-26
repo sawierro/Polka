@@ -135,7 +135,7 @@
    for(const [task,pending] of editing){
     if(pending.provider===providers[cloudRoutes[task]]&&pending.books.length+pending.files.length>6)throw Error('Для одной задачи можно выбрать до 6 приложений.');
    }
-   settings.selected=(await call('cloud',{action:'save',providers})).selected;
+   Object.assign(settings,await call('cloud',{action:'save',providers}));
    queued.clear();
    for(const [task,pending] of editing){
     if(pending.provider===providers[cloudRoutes[task]]&&(pending.books.length||pending.files.length))queued.set(task,pending);
@@ -163,7 +163,7 @@
  }
 
  async function runCloud(route,key,data,attachments={}){
-  try{return await call('cloud',{action:'run',route,provider:key,data,...attachments})}
+  try{return await call('cloud',{action:'run',route,provider:key,revision:settings?.revision,data,...attachments})}
   catch(error){
    // Reload the saved provider on the next action if another tab changed it.
    settings=null;
