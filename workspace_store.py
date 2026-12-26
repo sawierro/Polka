@@ -26,6 +26,9 @@ def workspace(request):
             PRIMARY KEY(folder, operation))''')
         row = con.execute('SELECT data,revision FROM workspace WHERE folder=?',(folder,)).fetchone()
         data, revision = (json.loads(row[0]),row[1]) if row else ({},0)
+        split=normalized(con)
+        if split:
+            data=read_fields(con,folder)
         identify(data)
         current = dict(folder=folder, revision=revision, data=data)
         if set(request) == {'folder'}:
@@ -45,13 +48,113 @@ def workspace(request):
             return dict(current,error='Тетрадь изменилась'), 409
         data.update(changes)
         identify(data)
-        raw = json.dumps(data,ensure_ascii=False)
-        if row:
+        raw = (row[0] if row else "{}") if split else json.dumps(data,ensure_ascii=False)
+        if row and split:
+            written=con.execute('UPDATE workspace SET revision=revision+1 WHERE folder=? AND revision=?',(folder,expected))
+        elif row:
             written = con.execute('UPDATE workspace SET data=?,revision=revision+1 WHERE folder=? AND revision=?',
                                   (raw,folder,expected))
         else:
             written = con.execute('INSERT OR IGNORE INTO workspace(folder,data,revision) VALUES(?,?,1)',(folder,raw))
         if not written.rowcount:
             return current, 409
+        if split:
+            write_fields(con,folder,changes,revision+1,'user')
         con.execute('INSERT INTO workspace_ops VALUES(?,?,?,?)',(folder,op,fingerprint,revision+1))
         return dict(folder=folder,revision=revision+1), 200
+
+
+def normalized(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_fields'").fetchone() is not None
+
+
+def write_fields(db,folder,changes,revision,origin):
+    for key,value in changes.items():
+        db.execute('DELETE FROM desk_fields WHERE folder=? AND field=?',(folder,key))
+        sequence=key in ('quotes','turns','cards','searches')
+        rows=[('',-1,None)] if sequence else [('',-1,value)]
+        if sequence:
+            rows.extend((obj['entryId'],index,obj) for index,obj in enumerate(value))
+        db.executemany('''INSERT INTO desk_fields(folder,field,entry,position,body,revision,origin)
+            VALUES(?,?,?,?,?,?,?)''',[(folder,key,entry,index,json.dumps(item,ensure_ascii=False),revision,origin)
+                                      for entry,index,item in rows])
+        if key in ('draft','plan','report'):
+            db.execute('''INSERT OR IGNORE INTO document_revisions(folder,field,revision,body,origin)
+                VALUES(?,?,?,?,?)''',(folder,key,revision,json.dumps(value,ensure_ascii=False),origin))
+
+
+def read_fields(db,folder):
+    result={}
+    for key,pos,body in db.execute('''SELECT field,position,body FROM desk_fields
+            WHERE folder=? ORDER BY field,position''',(folder,)):
+        if key in ('quotes','turns','cards','searches'):
+            if pos==-1:
+                result[key]=[]
+            else:
+                result[key].append(json.loads(body))
+        else:
+            result[key]=json.loads(body)
+    return result
+
+
+def convert(db,rollback):
+    if normalized(db)!=rollback:
+        return
+    if not rollback:
+        db.execute('''CREATE TABLE desk_fields(
+            folder TEXT REFERENCES workspace(folder),field TEXT,entry TEXT,position INTEGER,
+            body TEXT,revision INTEGER,origin TEXT,changed INTEGER DEFAULT (unixepoch()),
+            PRIMARY KEY(folder,field,entry),UNIQUE(folder,field,position))''')
+        db.execute('''CREATE TABLE IF NOT EXISTS document_revisions(
+            folder TEXT REFERENCES workspace(folder),field TEXT,revision INTEGER,
+            body TEXT,origin TEXT,changed INTEGER DEFAULT (unixepoch()),PRIMARY KEY(folder,field,revision))''')
+    for folder,raw,revision in db.execute('SELECT folder,data,revision FROM workspace').fetchall():
+        if rollback:
+            data=read_fields(db,folder)
+            db.execute('UPDATE workspace SET data=? WHERE folder=?',(json.dumps(data,ensure_ascii=False),folder))
+        else:
+            data=json.loads(raw)
+            identify(data)
+            write_fields(db,folder,data,revision,'import')
+            if read_fields(db,folder)!=data:
+                raise ValueError('Не совпадают поля тетради после переноса.')
+    if rollback:
+        db.execute('DROP TABLE desk_fields')
+    db.execute('CREATE TABLE IF NOT EXISTS desk_migrations(version INTEGER, applied INTEGER DEFAULT (unixepoch()))')
+    db.execute('INSERT INTO desk_migrations(version) VALUES(?)',(1 if rollback else 2,))
+    if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or db.execute('PRAGMA foreign_key_check').fetchone():
+        raise ValueError('Не пройдена проверка целостности.')
+
+
+def migrate(rollback=False):
+    """Run offline with the HTTP server stopped. Keep both backup and trial."""
+    import shutil
+    import sqlite3
+    from contextlib import closing
+    workspace({'folder':''})
+    with engine.database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if normalized(db)!=rollback:
+            return None
+        backup=engine.STATE/'backups'/uuid.uuid4().hex
+        backup.mkdir(parents=True)
+        for path in engine.STATE.glob('*.json'):
+            shutil.copy2(path,backup/path.name)
+        with engine.database() as reader,closing(sqlite3.connect(backup/'shelf.db')) as copy:
+            reader.backup(copy)
+            with closing(sqlite3.connect(backup/'trial.db')) as trial:
+                copy.backup(trial)
+                trial.execute('PRAGMA foreign_keys=ON')
+                with trial:
+                    trial.execute('BEGIN IMMEDIATE')
+                    convert(trial,rollback)
+        convert(db,rollback)
+    return backup
+
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--rollback',action='store_true')
+    args=parser.parse_args()
+    print(migrate(args.rollback) or 'Версия не изменилась.')
