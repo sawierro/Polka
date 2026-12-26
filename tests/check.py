@@ -2,6 +2,22 @@
 import sys,json,unittest,tempfile,zipfile,threading,shutil,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+allowed_ports=set()
+
+
+def guard(event,args):
+    if event=='socket.connect':
+        if args[1] not in allowed_ports:
+            raise AssertionError('Unexpected connection')
+    if event=='socket.getaddrinfo' and (args[0],args[1]) not in allowed_ports:
+        raise AssertionError('Unexpected address lookup')
+    if event in ('os.system','subprocess.Popen'):
+        raise AssertionError('Unexpected executable launch')
+
+
+if __name__=='__main__':
+    sys.addaudithook(guard)
+
 import engine as e, app, readers
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import urllib.request,urllib.error
@@ -14,9 +30,7 @@ class ExampleService(BaseHTTPRequestHandler):
         self.reply({'models':[{'name':e.EMBED,'digest':'test-1'},{'name':e.CHAT,'digest':'test-2'}]})
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path=='/api/embed':
-            self.reply({'embeddings':[[0.1,1.0,0.] if 'blinding' in x.lower() or 'маскировка' in x.lower() else [1.,0.,0.] for x in body['input']]})
-        elif self.path=='/api/chat':
+        if self.path=='/api/chat':
             assert body['stream'] is False
             data=json.loads(body['messages'][1]['content'])
             assert data['passages'][0]['id']==1
@@ -36,7 +50,11 @@ class Tests(unittest.TestCase):
             '[Биология и биохимия]\ncell = клетка\n[Программирование и данные]\ncell = ячейка\n',encoding='utf8')
         self.enterContext(patch.object(offline,'root',path))
         self.enterContext(patch.object(e,'term_index',e.build_term_index()))
-        self.enterContext(patch.object(e,'make_vectors',vectors))
+        from types import SimpleNamespace
+        previous=sys.modules.get('semantic')
+        sys.modules['semantic']=SimpleNamespace(encode=vectors)
+        if previous is None:self.addCleanup(sys.modules.pop,'semantic')
+        else:self.addCleanup(sys.modules.__setitem__,'semantic',previous)
         self.enterContext(patch.object(e,'embedding_version',return_value='synthetic'))
         self.enterContext(patch.object(e,'models',return_value={e.EMBED:'synthetic',e.CHAT:'test-2'}))
         self.enterContext(patch.object(e,'OLLAMA','disabled://unplanned/'))
@@ -225,6 +243,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(e.inventory()['books']),5)
     def test_models(self):
         with ThreadingHTTPServer(('127.0.0.1',0),ExampleService) as http:
+            allowed_ports.add(http.server_address)
+            self.addCleanup(allowed_ports.discard,http.server_address)
             thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
             old=e.OLLAMA
             try:
@@ -239,6 +259,8 @@ class Tests(unittest.TestCase):
             finally:e.OLLAMA=old;http.shutdown()
     def test_http(self):
         with app.server() as http:
+            allowed_ports.add(http.server_address)
+            self.addCleanup(allowed_ports.discard,http.server_address)
             thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
             try:
                 def post(path,key='bad',data=b'{}',headers={}):
