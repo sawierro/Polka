@@ -228,6 +228,7 @@ function buttons(){
  $('semantic').disabled=!state.vectors||!models.models.includes(models.embed)||busy;
  $('synth').disabled=busy;
  $('strongModel').disabled=busy;
+ $('strongModel').parentNode.title=models.models.includes(models.strong)?'Ответы и саммари на этом компьютере · GPU и ОЗУ':'Для запуска нужна локальная Qwen 14B';
  $('digest').disabled=busy||!result?.items.length;
  $('detail').disabled=busy;
  $('pin').disabled=busy||!result;
@@ -442,8 +443,24 @@ $('digest').onclick=async()=>{
  $('digestInfo').textContent='Читаю все фрагменты · '+(strong?'Qwen 14B':'Qwen 3B')+'…';
  try{
   const data=await call('synthesis',{result:{question:r.question,items:r.items},detail,strong});
+  if(r.saved){
+   delete r.saved;
+   $('pin').textContent='Сохранить копию';
+  }
   r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer};
-  if(result===r)showDigest(r);
+  if(result===r){
+   showDigest(r);
+   if(detail==='full'){
+    const original=make('button','Показать все исходные фрагменты');
+    original.onclick=()=>{
+     for(const card of $('sources').children){
+      if(card.querySelector('.fold'))card.querySelector('.acts button').click();
+     }
+     $('sources').scrollIntoView();
+    };
+    $('digestBody').append(make('br'),original);
+   }
+  }
  }catch(e){$('digestInfo').textContent=e.message}
  finally{busy=false;buttons()}
 };
@@ -573,7 +590,7 @@ document.addEventListener('scroll',()=>{$('originalTip').hidden=true},true);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.aligned'))$('originalTip').hidden=true});
 async function translateText(text){
  if($('translate').disabled)return;
- if(!text||text.length>5000)return hint('Выделите до 5000 символов в книге или введите текст в поле вопроса.');
+ if(!text)return hint('Выделите текст книги или введите его в поле вопроса.');
  const parts=sentenceParts(text);
  const topic=$('topic').value;
  const out=$('translation');
@@ -668,13 +685,29 @@ function quotesPage(sheet){
   card.append(make('strong','['+(i+1)+'] '+x.path+' · '+x.loc),make('blockquote',x.original),
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{
-    const parts=[];
-    for(const piece of passages(x.original))parts.push((await call('translate',{text:piece,profile:'general'})).text);
-    x.translation=parts.join(' ');
+    const pairs=[];
+    for(const piece of sentenceParts(x.original)){
+     const cacheKey=JSON.stringify(['general','',piece]);
+     let r=translationCache.get(cacheKey);
+     if(!r){
+      r=await call('translate',{text:piece,profile:'general'});
+      if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
+      translationCache.set(cacheKey,r);
+     }
+     pairs.push({original:piece,translation:r.text});
+    }
+    x.alignment=pairs;
+    x.translation=pairs.map(pair=>pair.translation).join(' ');
     saveDesk();
     showPage(page);
    }),
    button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
+  if(x.alignment?.length&&x.translation===x.alignment.map(pair=>pair.translation).join(' ')){
+   const preview=make('p');
+   for(const pair of x.alignment)aligned(preview,pair.translation,pair.original);
+   card.querySelector('blockquote').after(preview);
+   card.querySelector('textarea').addEventListener('input',()=>preview.remove());
+  }
   sheet.append(card);
  });
 }
