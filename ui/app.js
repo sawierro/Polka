@@ -618,9 +618,20 @@ $('translate').onclick=()=>{
 const translationCache=new Map();
 function sentenceParts(text){
  const parts=[];
- for(const entry of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)){
-  parts.push(...passages(entry.segment));
+ const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
+ function addProse(value){
+  for(const entry of segmenter.segment(value)){
+   for(const piece of passages(entry.segment))parts.push({text:piece,verbatim:false});
+  }
  }
+ const blocks=/```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]/g;
+ let offset=0;
+ for(const match of text.matchAll(blocks)){
+  addProse(text.slice(offset,match.index));
+  parts.push({text:match[0],verbatim:true});
+  offset=match.index+match[0].length;
+ }
+ addProse(text.slice(offset));
  return parts;
 }
 function aligned(target,translated,original){
@@ -659,31 +670,40 @@ async function translateText(text){
  const terms=make('p');
  out.append(columns,terms);
  $('translate').disabled=true;
+ const glossaryVersion=await call('topics').then(data=>data.glossary_version).catch(()=>null);
+ const glossary={};
  async function renderTranslation(profile,label){
   const panel=make('section'),body=make('p','Перевожу…');
-  panel.append(make('strong',label),body);
+  const progress=make('small');
+  panel.append(make('strong',label),progress,body);
   columns.append(panel);
-  try{
-   const rendered=[];
-   const glossary={};
-   for(const piece of parts){
-    const cacheKey=JSON.stringify([profile,topic,piece]);
-    let r=translationCache.get(cacheKey);
+  let rendered=false;
+  for(const [index,{text:piece,verbatim}] of parts.entries()){
+   if(!rendered){body.replaceChildren();rendered=true}
+   if(verbatim){aligned(body,piece,piece);continue}
+   try{
+    const cacheKey=JSON.stringify([profile,topic,glossaryVersion,piece]);
+    let r=glossaryVersion===null?null:translationCache.get(cacheKey);
     if(!r){
-     const translated=profile==='chrome'?await chromeTranslation(piece,body):null;
+     const translated=profile==='chrome'?await chromeTranslation(piece,progress):null;
      r=translated===null?await call('translate',{text:piece,profile,topic}):
         await call('check-translation',{text:piece,translated,topic});
-     if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
-     translationCache.set(cacheKey,r);
+     if(glossaryVersion!==null&&!r.original_used){
+      if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
+      translationCache.set(cacheKey,r);
+     }
     }
-    if(!rendered.length)body.replaceChildren();
-    rendered.push(r.text);
+    progress.textContent='';
     aligned(body,r.text,piece);
-    for(const warning of r.warnings)panel.append(make('p',warning,'translationWarning'));
+    if(r.warnings.length)panel.append(make('p','Фрагмент '+(index+1)+' оставлен в оригинале. '+r.warnings.join(' '),'translationWarning'));
     Object.assign(glossary,r.terms);
     terms.textContent=Object.entries(glossary).map(([a,b])=>a+' — '+b).join(' · ');
+   }catch(error){
+    progress.textContent='';
+    aligned(body,piece,piece);
+    panel.append(make('p','Фрагмент '+(index+1)+' оставлен в оригинале. '+error.message,'translationWarning'));
    }
-  }catch(e){body.textContent=e.message}
+  }
  }
  const jobs=[renderTranslation($('profile').value,$('profile').selectedOptions[0].text)];
  if($( 'compareTranslation' ).checked)jobs.push(renderTranslation('llm','Qwen 2.5 · 3B'));
@@ -744,16 +764,26 @@ function quotesPage(sheet){
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{
     const pairs=[];
-    for(const piece of sentenceParts(x.original)){
-     const cacheKey=JSON.stringify(['general','',piece]);
-     let r=translationCache.get(cacheKey);
-     if(!r){
-      r=await call('translate',{text:piece,profile:'general'});
-      if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
-      translationCache.set(cacheKey,r);
+    const warnings=[];
+    const glossaryVersion=await call('topics').then(data=>data.glossary_version).catch(()=>null);
+    for(const [index,{text:piece,verbatim}] of sentenceParts(x.original).entries()){
+     let translation=piece;
+     if(!verbatim){
+      const cacheKey=JSON.stringify(['general','',glossaryVersion,piece]);
+      let r=glossaryVersion===null?null:translationCache.get(cacheKey);
+      if(!r){
+       r=await call('translate',{text:piece,profile:'general'});
+       if(glossaryVersion!==null&&!r.original_used){
+        if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
+        translationCache.set(cacheKey,r);
+       }
+      }
+      translation=r.text;
+      if(r.warnings.length)warnings.push('Фрагмент '+(index+1)+' оставлен в оригинале. '+r.warnings.join(' '));
      }
-     pairs.push({original:piece,translation:r.text});
+     pairs.push({original:piece,translation});
     }
+    x.translationWarnings=warnings;
     x.alignment=pairs;
     x.translation=pairs.map(pair=>pair.translation).join(' ');
     saveDesk();
@@ -761,6 +791,7 @@ function quotesPage(sheet){
    }),
    button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
   if(x.alignment?.length&&x.translation===x.alignment.map(pair=>pair.translation).join(' ')){
+   for(const warning of x.translationWarnings||[])card.append(make('p',warning,'translationWarning'));
    const preview=make('p');
    for(const pair of x.alignment)aligned(preview,pair.translation,pair.original);
    card.querySelector('blockquote').after(preview);

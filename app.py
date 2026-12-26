@@ -121,19 +121,18 @@ class Handler(BaseHTTPRequestHandler):
                 import offline
                 text=d['text']
                 topic=d.get('topic','')
-                result={'text':offline.translate(text,d.get('profile','general'),topic),'terms':offline.matches(text,topic)}
-                result['warnings']=offline.check_values(text,result['text'])
+                result=offline.checked_translation(text,offline.translate(text,d.get('profile','general'),topic),topic)
             elif self.path=='/check-translation':
                 import offline
                 original=d['text']
                 translated=d['translated']
                 if not 0<len(original)<=750 or not 0<len(translated)<=5000:
                     raise ValueError("Проверьте длину перевода")
-                result={'text':translated,'terms':offline.matches(original,d.get('topic','')),
-                        'warnings':offline.check_values(original,translated)}
+                result=offline.checked_translation(original,translated,d.get('topic',''))
             elif self.path=='/topics':
                 import offline
-                result={'topics':list(offline.glossary()),'chrome':getattr(self.server,'chrome',False)}
+                result={'topics':list(offline.glossary()),'chrome':getattr(self.server,'chrome',False),
+                        'glossary_version':offline.glossary_version()}
             elif self.path=='/model-setup':
                 import model_setup
                 result=model_setup.configure(d)

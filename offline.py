@@ -1,14 +1,32 @@
 from pathlib import Path
 from functools import lru_cache
+from collections import Counter
+import hashlib
 import re
 import gpu
 
 root = Path(__file__).parent / "models"
 
+NUMBER = r"(?<![0-9])[-−+]?\d+(?:[.,]\d+)?(?:[eE][-−+]?\d+)?(?:[ \t]*%)?"
+OPERATORS = r"[=<>≤≥±≠≈∑√∞∫^]"
+PROTECTED = re.compile(
+    r"```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|"
+    r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|"
+    r"\b(?:P|Pr|Var|Cov|E)\([^()\n]+\)|"
+    r"(?<!\w)(?:SD|SE|[A-Za-zα-ωΑ-Ω][₀-₉0-9_]*)[ \t]*[=<>≤≥≠≈][ \t]*"
+    + NUMBER + r"|\[\d+(?:[–,-]\d+)*\]|https?://[^\s<>\]\)]+"
+)
+
+
+def glossary_version():
+    path = root / "dictionary.txt"
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
 def glossary():
     sections = {"Общие": {}}
     current = sections["Общие"]
-    for line in (root/"dictionary.txt").read_text(encoding="utf-8-sig").splitlines():
+    path = root / "dictionary.txt"
+    for line in (path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else []):
         if line.startswith("[") and line.endswith("]"):
             current = sections.setdefault(line[1:-1], {})
         elif "=" in line:
@@ -24,6 +42,8 @@ def matches(text, topic=""):
     for name, entries in groups.items():
         if not topic or name in ("Общие",topic):
             terms.update(entries)
+    if not terms:
+        return {}
     pattern = r"(?<!\w)(?:" + "|".join(map(re.escape,sorted(terms,key=len,reverse=True))) + r")(?!\w)"
     return {m.group().lower():terms[m.group().lower()] for m in re.finditer(pattern,text,re.I)}
 
@@ -48,7 +68,10 @@ def translate(text,profile="general",topic=""):
         return terms[text.lower()]
     if profile == "llm":
         import engine
-        return engine.translate_llm(text, topic, terms)
+        translated = engine.translate_llm(text, topic, terms)
+        if check_values(text, translated):
+            translated = engine.translate_llm(text, topic, terms, strict=True)
+        return translated
     if profile not in ("general","medical"):
         raise ValueError("Неизвестная модель")
     source, target, model = translator(profile)
@@ -80,22 +103,46 @@ def summarize(result):
 
 
 def check_values(source, translated):
-    """Report differences, allowing decimal commas in Russian."""
-    from collections import Counter
+    """Report changed scientific notation, references and technical spans."""
+    def number(token):
+        return re.sub(r"[ \t]+", "", token).replace(",", ".").replace("−", "-").lower()
+
     def values(text):
-        numbers = re.findall(r"(?<![0-9])[-−+]?\d+(?:[.,]\d+)?%?",text)
-        return Counter(number.replace(",",".").replace("−","-") for number in numbers)
-    original = values(source)
-    output = values(translated)
+        return Counter(number(token) for token in re.findall(NUMBER, text))
+
+    original, output = values(source), values(translated)
     warnings = []
-    if original != output:
-        missing = list((original-output).elements())
-        extra = list((output-original).elements())
-        if missing:
-            warnings.append("Проверьте числа из оригинала: "+", ".join(missing))
-        if extra:
-            warnings.append("Новые числа в переводе: "+", ".join(extra))
-    operators = r"[=<>≤≥±≠≈∑√∞∫^]"
-    if Counter(re.findall(operators,source)) != Counter(re.findall(operators,translated)):
+    missing = list((original-output).elements())
+    extra = list((output-original).elements())
+    if missing:
+        warnings.append("Проверьте значения из оригинала: "+", ".join(missing))
+    if extra:
+        warnings.append("Новые значения в переводе: "+", ".join(extra))
+    if Counter(re.findall(OPERATORS, source)) != Counter(re.findall(OPERATORS, translated)):
         warnings.append("В переводе изменились математические знаки.")
+
+    def technical(text):
+        tokens = []
+        for match in PROTECTED.finditer(text):
+            value = match[0]
+            if value.startswith(("http://", "https://")):
+                value = value.rstrip(".,;:!?")
+            elif re.match(r"[\w]+[ \t]*[=<>≤≥≠≈]", value):
+                value = re.sub(NUMBER, lambda m: number(m[0]), value)
+                value = re.sub(r"[ \t]+", "", value)
+            tokens.append(value)
+        return Counter(tokens)
+
+    if technical(source) != technical(translated):
+        warnings.append("В переводе изменились формулы, ссылки или код.")
     return warnings
+
+
+def checked_translation(source, translated, topic=""):
+    warnings = check_values(source, translated)
+    return {
+        "text": source if warnings else translated,
+        "terms": matches(source, topic),
+        "warnings": warnings,
+        "original_used": bool(warnings),
+    }
