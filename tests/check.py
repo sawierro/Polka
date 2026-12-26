@@ -28,8 +28,8 @@ class Tests(unittest.TestCase):
         path=Path(self.tmp.name)
         e.BOOKS=path/'books';e.STATE=path/'data';e.DB=e.STATE/'test.sqlite3'
         e.init();e.cancel.clear()
-        for sample in (e.ROOT/'books'/'Примеры').iterdir():
-            if sample.is_file():shutil.copy2(sample,e.BOOKS/sample.name)
+        (e.BOOKS/"variance.txt").write_text("Выборочная дисперсия при добавлении наблюдения. Σ квадратов. Sample variance.",encoding="utf8")
+        (e.BOOKS/"trial.txt").write_text("Ослепление и маскировка. Double blinding in a clinical trial.",encoding="utf8")
         e.index()
     def tearDown(self):
         self.tmp.cleanup()
@@ -238,9 +238,22 @@ class Tests(unittest.TestCase):
                 post('projects',http.key,json.dumps(folders).encode())
                 self.assertEqual(post('projects',http.key),folders)
                 workspace={'draft':'Text [1]','quotes':[{'book':book['id'],'original':'Example'}]}
-                post('workspace',http.key,json.dumps({'folder':'s','data':workspace}).encode())
-                self.assertEqual(post('workspace',http.key,b'{"folder":"s"}'),workspace)
-                self.assertEqual(post('workspace',http.key,b'{"folder":"p"}'),{})
+                def desk(**kw):
+                    return post('workspace',http.key,json.dumps(dict(folder='s',**kw)).encode())
+                self.assertEqual(desk()['revision'],0)
+                first=dict(changes=workspace,expected_revision=0,operation='one')
+                self.assertEqual(desk(**first)['revision'],1)
+                self.assertEqual(desk(**first)['revision'],1)
+                with self.assertRaises(urllib.error.HTTPError) as conflict:
+                    desk(changes={'draft':'lost'},expected_revision=0,operation='two')
+                self.assertEqual(conflict.exception.code,409)
+                self.assertEqual(json.load(conflict.exception)['data']['draft'],workspace['draft'])
+                desk(changes={'turns':[{'text':'next'}]},expected_revision=1,operation='three')
+                self.assertEqual(desk()['data']['draft'],workspace['draft'])
+                self.assertEqual(desk()['data']['turns'][0]['text'],'next')
+                with self.assertRaises(urllib.error.HTTPError):
+                    desk(data={})
+                self.assertEqual(post('workspace',http.key,b'{"folder":"p"}')['data'],{})
                 with self.assertRaises(urllib.error.HTTPError):post('state',http.key,headers={'Origin':'https://example.org'})
                 with self.assertRaises(urllib.error.HTTPError):post('import',http.key,b'test',{'X-Name':'../test.md'})
                 q=post('search',http.key,json.dumps({'q':'дисперсия'}).encode())

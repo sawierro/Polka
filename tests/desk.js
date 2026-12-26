@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),vm=require('node:vm');
+const source=require('fs').readFileSync('ui/app.js','utf8');
+const sandbox={structuredClone,crypto};
+vm.runInNewContext(source.slice(source.indexOf('function mergeDesk'),source.indexOf('async function loadDesk')),sandbox);
+const base={draft:'a',quotes:[{entryId:'1',translation:'t'}]};
+const both=sandbox.mergeDesk(base,{...base,draft:'b'},{...base,turns:[{entryId:'2'}]},()=>assert.fail());
+assert.equal(both.draft,'b');
+assert.equal(both.turns[0].entryId,'2');
+assert.equal(sandbox.mergeDesk(base,{...base,draft:'b'},{...base,draft:'c'},()=>false).draft,'c');
+assert.equal(sandbox.mergeDesk(base,{...base,draft:'b'},{...base,draft:'c'},()=>true).draft,'b');

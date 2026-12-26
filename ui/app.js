@@ -9,7 +9,7 @@ async function call(url,data={},file=null){
  const headers={'X-Shelf':key,'Content-Type':'application/json'};
  if(file){headers['X-Name']=encodeURIComponent(file.name);headers['Content-Type']='application/octet-stream'}
  const r=await fetch('/'+url,{method:'POST',headers,body:file||JSON.stringify(data),cache:'no-store'});
- const out=await r.json();if(!r.ok)throw Error(out.error||'Ошибка сервера');return out;
+ const out=await r.json();if(!r.ok)throw Object.assign(Error(out.error||'Ошибка сервера'),{conflict:r.status===409?out:null});return out;
 }
 const fail=e=>hint(e.message);
 function toggle(on){document.body.classList.toggle('show',on)}
@@ -751,8 +751,33 @@ async function translateText(text){
  }finally{$('translate').disabled=false}
 }
 
-let desk,deskKey,deskQueue=Promise.resolve(),page='Цитаты';
+let desk,deskKey,page='Цитаты';
 const pages={'Поиски':historyPage,'Цитаты':quotesPage,'Репетитор':tutorPage,'Редактор':editorPage,'Экзамен':examPage};
+const sessions=new Map();
+function mergeDesk(base,mine,theirs,choose){
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ function merge(a,b,c,path){
+  if(same(a,b))return c;
+  if(same(a,c)||same(b,c))return b;
+  if([a,b,c].every(x=>x&&typeof x==='object'&&!Array.isArray(x))){
+   const entries=[];
+   for(const k of new Set([...Object.keys(b),...Object.keys(c)])){
+    const value=merge(a[k],b[k],c[k],path+'/'+k);
+    if(value!==undefined)entries.push([k,value]);
+   }
+   return Object.fromEntries(entries);
+  }
+  if([a,b,c].every(x=>Array.isArray(x)&&x.every(y=>y?.entryId))){
+   const byId=list=>Object.fromEntries(list.map(x=>[x.entryId,x]));
+   return Object.values(merge(byId(a),byId(b),byId(c),path));
+  }
+  return choose(path,b,c)?b:c;
+ }
+ return merge(base,mine,theirs,'');
+}
+function defaults(data){
+ return {searches:[],quotes:[],turns:[],entries:{},cards:[],english:true,...data};
+}
 async function loadDesk(){
  const key=active;
  if(key===deskKey&&desk)return;
@@ -760,16 +785,68 @@ async function loadDesk(){
  desk=null;
  $('sheet').replaceChildren();
  $('pages').replaceChildren();
- await deskQueue;
- const data=await call('workspace',{folder:key});
- if(key!==deskKey)return;
- desk={searches:[],quotes:[],turns:[],entries:{},cards:[],english:true,...data};
+ $('saveStatus').replaceChildren();
+ let s=sessions.get(key);
+ if(s&&!s.busy&&!s.error){sessions.delete(key);s=null}
+ if(!s){
+  const {data,revision}=await call('workspace',{folder:key});
+  if(key!==deskKey)return;
+  s=sessions.get(key)||{folder:key,revision,live:defaults(data),base:structuredClone(defaults(data))};
+  sessions.set(key,s);
+ }
+ desk=s.live;
+ statusDesk(s);
  showPage(page,false);
 }
-function saveDesk(){
- const payload=structuredClone({folder:deskKey,data:desk});
- deskQueue=deskQueue.then(()=>call('workspace',payload)).catch(e=>alert('Ошибка сохранения: '+e.message));
+function statusDesk(s){
+ if(desk!==s.live)return;
+ const node=$('saveStatus');
+ node.textContent=s.error?'Не сохранено. '+s.error:s.busy?'Сохраняется…':s.saved?'Сохранено':'';
+ if(s.error)node.append(button('Повторить',saveDesk));
 }
+function saveDesk(){
+ const s=sessions.get(deskKey);
+ for(const key of ['quotes','turns','cards','searches']){
+  for(const entry of s.live[key])entry.entryId??=crypto.randomUUID();
+ }
+ if(!s.busy)flushDesk(s);
+}
+async function flushDesk(s){
+ s.busy=true;
+ s.error='';
+ statusDesk(s);
+ try{
+  while(true){
+   if(!s.pending){
+    const changes=Object.fromEntries(Object.entries(s.live).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(s.base[k])));
+    if(!Object.keys(changes).length)break;
+    s.pending=structuredClone({folder:s.folder,changes,operation:crypto.randomUUID(),expected_revision:s.revision});
+   }
+   try{
+    const reply=await call('workspace',s.pending);
+    s.revision=reply.revision;
+    Object.assign(s.base,s.pending.changes);
+    s.pending=null;
+    s.saved=true;
+   }catch(e){
+    if(!e.conflict||s.live!==desk)throw e;
+    const remote=defaults(e.conflict.data);
+    const merged=mergeDesk(s.base,s.live,remote,(path,mine,theirs)=>
+     confirm('Конфликт '+path+'\nМоя версия\n'+JSON.stringify(mine)+'\nВерсия на сервере\n'+JSON.stringify(theirs)+'\nОК — оставить мою, Отмена — принять серверную.'));
+    s.base=structuredClone(remote);
+    s.live=desk=merged;
+    s.revision=e.conflict.revision;
+    s.pending=null;
+    s.saved=false;
+    showPage(page,false);
+   }
+  }
+ }catch(e){s.error=e.message}
+ finally{s.busy=false;statusDesk(s)}
+}
+window.addEventListener('beforeunload',event=>{
+ if([...sessions.values()].some(s=>s.busy||s.error)){event.preventDefault();event.returnValue=true}
+});
 function button(label,fn){
  const b=make('button',label);
  b.type='button';

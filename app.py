@@ -113,12 +113,9 @@ class Handler(BaseHTTPRequestHandler):
                 import study
                 result=study.tutor(d)
             elif self.path=='/workspace':
-                with e.database() as con:
-                    con.execute('CREATE TABLE IF NOT EXISTS workspace(folder TEXT PRIMARY KEY, data TEXT)')
-                    if 'data' in d:
-                        con.execute('INSERT OR REPLACE INTO workspace VALUES(?,?)',(d['folder'],json.dumps(d['data'],ensure_ascii=False)))
-                    row=con.execute('SELECT data FROM workspace WHERE folder=?',(d['folder'],)).fetchone()
-                    result=json.loads(row[0]) if row else {}
+                from workspace_store import workspace
+                result,status=workspace(d)
+                return self.send_data(result,code=status)
             elif self.path=='/projects':
                 project_file=e.STATE/'projects.json'
                 if 'folders' in d:
