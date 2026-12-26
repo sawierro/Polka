@@ -468,8 +468,10 @@ function display(r){
 }
 function renderReferences(container,value){
  container.replaceChildren();
- for(const part of value.split(/(\[\d+\])/)){
-  if(/^\[\d+\]$/.test(part)){
+ for(const part of value.split(/(\\?\[\d+\])/)){
+  if(/^\\\[\d+\]$/.test(part)){
+   container.append(document.createTextNode(part.slice(1)));
+  }else if(/^\[\d+\]$/.test(part)){
    let n=Number(part.slice(1,-1)),a=make('button',part);
    a.onclick=()=>{let card=$('source'+n);if(!card)return;
     document.querySelectorAll('.hit').forEach(el=>el.classList.remove('hit'));
@@ -488,6 +490,17 @@ function showDigest(r){
  renderReferences(body,r.digest.text);
  $('digestBody').replaceChildren(body);
  selectable.set(body,responseOrigin(r.question,r.digest.model));
+ if(r.digest.detail==='full'||r.digest.title==='Подробное саммари'){
+  const original=make('button','Показать все исходные фрагменты');
+  original.type='button';
+  original.onclick=()=>{
+   for(const card of $('sources').children){
+    if(card.querySelector('.fold'))card.querySelector('.acts button').click();
+   }
+   $('sources').scrollIntoView();
+  };
+  $('digestBody').append(original);
+ }
 }
 $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
@@ -500,20 +513,8 @@ $('digest').onclick=async()=>{
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:data.model};
-  if(result===r){
-   showDigest(r);
-   if(detail==='full'){
-    const original=make('button','Показать все исходные фрагменты');
-    original.onclick=()=>{
-     for(const card of $('sources').children){
-      if(card.querySelector('.fold'))card.querySelector('.acts button').click();
-     }
-     $('sources').scrollIntoView();
-    };
-    $('digestBody').append(make('br'),original);
-   }
-  }
+  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:data.model,detail};
+  if(result===r)showDigest(r);
  }catch(e){$('digestInfo').textContent=e.message}
  finally{busy=false;buttons()}
 };

@@ -35,15 +35,48 @@ class ContextTests(unittest.TestCase):
         import json
         items=[dict(path='Book',loc=str(i),body='Материал '+str(i)+' '+('текст. '*230)) for i in range(9)]
         seen=set()
+
         def fake(endpoint,request,timeout):
-            parts=json.loads(request['messages'][1]['content'])['материалы']
-            seen.update(part.split()[0] for part in parts if 'Материал' in part)
-            return {'message':{'content':' '.join(part.split()[0] for part in parts)+' Обзор.'}}
+            data=json.loads(request['messages'][1]['content'])
+            if 'parts' in data:
+                seen.update(part['source'] for part in data['parts'])
+                response={'notes':[{'id':part['id'],'quote':part['passage'][:10],
+                                    'text':'Сводка фрагмента.', 'topic':'Учебник'} for part in data['parts']]}
+            else:
+                response={'pairs':[]}
+            return {'message':{'content':json.dumps(response)}}
+
         with patch.object(engine,'database',return_value=nullcontext()),patch.object(engine,'source_text',side_effect=lambda con,item:item),patch.object(engine,'models',return_value=[engine.CHAT]),patch.object(engine,'ollama',side_effect=fake):
             for mode in ('brief','full'):
                 seen.clear()
-                synthesis.compose({'items':items,'question':'Вопрос'},engine.CHAT,mode)
-                self.assertEqual(seen,{f'[{n}]' for n in range(1,10)})
+                output=synthesis.compose({'items':items,'question':'Вопрос'},engine.CHAT,mode)
+                self.assertEqual(seen,set(range(1,10)))
+                self.assertTrue(all(f'[{i}]' in output for i in range(1,10)))
+                self.assertEqual('Подтверждение:' in output,mode=='full')
+
+    def test_bad_evidence_uses_literal_excerpt(self):
+        part={'id':1,'source':1,'passage':'Результат скана: 30 минут. Строка OCR с ошибкой.'}
+        bad={'notes':[{'id':1,'text':'Результат 99 минут.','quote':'не найдено','topic':'Время'}]}
+        with patch.object(synthesis,'ask',return_value=bad) as ask:
+            result=synthesis.review_batch(engine.CHAT,'Время',[part],True)[0]
+        self.assertEqual(ask.call_count,2)
+        self.assertTrue(result['extract'])
+        self.assertIn('30 минут',result['text'])
+        self.assertNotIn('99',result['text'])
+
+    def test_discards_unconfirmed_comparisons_and_keeps_real_pair(self):
+        notes=[
+            {'id':1,'source':1,'quote':'У группы A среднее время ожидания было 30 минут.', 'topic':'Ожидание'},
+            {'id':2,'source':2,'quote':'У группы A среднее время ожидания было 45 минут.', 'topic':'Ожидание'},
+            {'id':3,'source':3,'quote':'Масса образца была 12 г.', 'topic':'Масса'},
+        ]
+        proposals={'pairs':[{'left':1,'right':3},{'left':1,'right':1},{'left':1,'right':2}]}
+        with patch.object(synthesis,'ask',side_effect=[
+            proposals, {'conflict':False,'text':''}, {'conflict':True,'text':'Источники дают 30 и 45 минут.'}
+        ]) as ask:
+            result=synthesis.differences(engine.CHAT,notes)
+        self.assertEqual(result,['Источники дают 30 и 45 минут. [1] [2]'])
+        self.assertEqual(ask.call_count,3)
 
 
 if __name__=='__main__':
