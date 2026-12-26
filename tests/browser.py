@@ -15,6 +15,29 @@ import workspace_store
 
 
 class Browser(unittest.TestCase):
+    def test_attachment_once_and_tab_scope(self):
+        import cloud_cli
+        self.enterContext(patch.object(cloud_cli,'command_prefix',return_value=['fake']))
+        invoke=self.enterContext(patch.object(cloud_cli,'invoke',return_value='OK'))
+        cloud_cli.save_preferences({'providers':dict(summary='codex',tutor='local',explain='local')})
+        a,b=self.tab(),self.tab()
+        a.locator('#setup').click()
+        a.locator('#openCloudSettings').click()
+        a.locator('#cloudAttachments summary').click()
+        a.locator('#cloudAttachmentTask').select_option('answer')
+        a.locator('#cloudFiles').set_input_files(dict(name='sample.txt',mimeType='text/plain',buffer=b'only once'))
+        a.locator('#cloudSettingsSave').click()
+        expect(a.locator('#cloudSummary')).to_contain_text('sample.txt')
+        b.reload()
+        b.locator('#modelSetupClose').click()
+        for tab in (b,a,a):
+            tab.locator('#synth').check()
+            tab.locator('#query').fill('Synthetic')
+            tab.locator('#go').click()
+            expect(tab.locator('#answer')).to_contain_text('OK')
+            expect(tab.locator('#go')).to_be_enabled()
+        self.assertEqual(['only once' in c.args[1] for c in invoke.call_args_list],[False,True,False])
+
     def test_select_sources_before_generation(self):
         tab=self.tab()
         tab.locator('#synth').uncheck()

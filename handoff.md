@@ -123,3 +123,6 @@ llm/gateway.py, llm/jobs.py, llm/validation.py и ui/cloud.js. При повто
 
 ### 15, 19. Выбор материалов и частичный повтор
 ui/app.js и ui/index.html. При поиске без автоматического ответа можно закрепить и исключить фрагменты перед ответом и саммари. Для цитат с частичным переводом доступен повтор сбойных сегментов с проверкой версии словаря. python -B tests/browser.py Browser.test_select_sources_before_generation, node tests/desk.js и node --check ui/app.js прошли. Для отката вернуть файлы UI.
+
+### 09. Одноразовое вложение в Chromium
+ui/cloud.js, ui/index.html показывают задачи, провайдеров, объём истории и имена дополнительных вложений. python -B tests/browser.py Browser.test_attachment_once_and_tab_scope успешно. Заглушка CLI получила три запроса из двух вкладок, контрольное содержимое было только в первом запросе вкладки с подборкой. Откат — вернуть клиентские файлы.

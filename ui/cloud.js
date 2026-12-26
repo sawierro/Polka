@@ -8,10 +8,25 @@
  const queued=new Map();
  let settings,loading,editing;
 
+ function summary(){
+  const target=$('cloudSummary');
+  target.replaceChildren();
+  for(const [route,title] of Object.entries(attachmentRoutes)){
+   const key=settings?.selected[cloudRoutes[route]],provider=settings?.providers[key];
+   if(!provider)continue;
+   const pending=queued.get(route);
+   const names=pending?[...pending.books.map(b=>b.name),...pending.files.map(f=>f.name)]:[];
+   const history=route==='tutor'?' · исходная задача и до трёх последних ходов':'';
+   target.append(make('p',title+' · '+provider.label+history+' · вложений '+names.length+
+    (names.length?' · '+names.join(', '):'')));
+  }
+  target.hidden=!target.childElementCount;
+ }
+
  function load(force=false){
   if(loading)return loading;
   if(settings&&!force)return Promise.resolve(settings);
-  loading=call('cloud').then(value=>settings=value).finally(()=>{loading=null});
+  loading=call('cloud').then(value=>{settings=value;summary();return value}).finally(()=>{loading=null});
   return loading;
  }
 
@@ -63,7 +78,7 @@
   const task=$('cloudAttachmentTask').value;
   const provider=$('cloudChoice-'+cloudRoutes[task]).value;
   const books=Array.from($('cloudBooks').selectedOptions,
-   option=>({id:Number(option.value),signature:option.dataset.signature,format:option.text.toLowerCase().match(/\.fb2\.zip$|\.[^.]+$/)?.[0]}));
+   option=>({name:option.text,id:Number(option.value),signature:option.dataset.signature,format:option.text.toLowerCase().match(/\.fb2\.zip$|\.[^.]+$/)?.[0]}));
   const current=editing.get(task);
   const files=editFiles?[...$('cloudFiles').files]:(current?.provider===provider?current.files:[]);
   editing.set(task,{provider,books,files});
@@ -140,6 +155,7 @@
    for(const [task,pending] of editing){
     if(pending.provider===providers[cloudRoutes[task]]&&(pending.books.length||pending.files.length))queued.set(task,pending);
    }
+   summary();
    dialog.close();
   }catch(error){$('cloudSettingsStatus').textContent=error.message}
   finally{$('cloudSettingsSave').disabled=false}
@@ -187,10 +203,12 @@
   const revision=settings.revision;
   const operation=data.operation||crypto.randomUUID();
   queued.delete(route);
+  summary();
   let files;
   try{files=await readFiles(pending.files,provider)}
   catch(error){
    if(!queued.has(route))queued.set(route,pending);
+   summary();
    throw error;
   }
   try{
@@ -199,10 +217,12 @@
    const state=await call('job',{operation,action:'status'}).catch(()=>null);
    if(state?.delivery==='NOT_SENT'){
     if(!queued.has(route))queued.set(route,pending);
+   summary();
     throw Error(error.message+' Отправки не было. Проверьте вложения в настройках.');
    }
    const names=[...pending.books.map(b=>'книга '+b.id),...pending.files.map(f=>f.name)];
    throw Error(error.message+' Материалы могли быть отправлены ('+names.join(', ')+'). Для повтора выберите их заново.');
   }
  };
+ load().catch(fail);
 })();
