@@ -149,6 +149,15 @@ class CloudDispatchTests(unittest.TestCase):
 
 
 class CloudAdaptersTests(unittest.TestCase):
+    def test_requires_terminal_success(self):
+        message = '{"type":"item.completed","item":{"type":"agent_message","text":"Ответ"}}'
+        end = '{"type":"turn.completed"}'
+        for stream in (message,message+'\n{"type":"error"}\n'+end,message+'\ninvalid\n'+end,
+                       message+'\n'+end+'\n'+end,message+'\n'+end+'\n{"type":"turn.failed"}'):
+            self.assertFalse(cli.extract_answer("codex",stream))
+        self.assertFalse(cli.extract_answer("claude",'{"type":"result","subtype":"error","result":"text"}'))
+        self.assertFalse(cli.extract_answer("gemini",'{"response":"x","response":"y"}'))
+
     def test_env_keeps_account_locations_but_not_api_keys_or_hooks(self):
         with patch.dict(os.environ,{"OPENAI_API_KEY":"ignore","ANTHROPIC_AUTH_TOKEN":"ignore",
                                    "GEMINI_API_KEY":"ignore","XAI_API_KEY":"ignore",
@@ -165,8 +174,8 @@ class CloudAdaptersTests(unittest.TestCase):
     def test_provider_invocations_use_stdin_or_a_private_prompt_file(self):
         prompt="Russian prompt with attachment names"
         outputs={
-            "codex":'{"type":"item.completed","item":{"type":"agent_message","text":"Ответ"}}',
-            "claude":'{"result":"Ответ","is_error":false}',
+            "codex":'{"type":"item.completed","item":{"type":"agent_message","text":"Ответ"}}\n{"type":"turn.completed"}',
+            "claude":'{"type":"result","subtype":"success","result":"Ответ","is_error":false}',
             "gemini":'{"response":"Ответ"}',
             "grok":'{"text":"Ответ"}',
         }
@@ -208,7 +217,7 @@ class CloudAdaptersTests(unittest.TestCase):
             blocks=json.loads(prompt)["message"]["content"]
             self.assertEqual(blocks[0]["text"],"Ask")
             self.assertEqual(base64.b64decode(blocks[1]["source"]["data"]),payload)
-        output='{"type":"system","subtype":"init"}\n{"type":"result","is_error":false,"result":"Готово"}'
+        output='{"type":"system","subtype":"init"}\n{"type":"result","subtype":"success","is_error":false,"result":"Готово"}'
         self.assertEqual(cli.extract_answer("claude",output),"Готово")
 
 

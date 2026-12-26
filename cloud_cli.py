@@ -13,6 +13,7 @@ import tempfile
 import threading
 import tomllib
 
+import generation
 import engine
 import readers
 
@@ -357,9 +358,11 @@ def run_cli(args, cwd, env, *, prompt="", timeout=180):
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             result = subprocess.run(args,cwd=cwd,env=env,input=prompt.encode("utf-8"),stdout=output,
                                     stderr=errors,timeout=timeout,check=False)
+            if output.tell() > 4 << 20:
+                raise ValueError("Ответ CLI превысил 4 МиБ.")
             output.seek(0)
             errors.seek(0)
-            return result.returncode,output.read(4<<20).decode("utf-8",errors="replace"),errors.read(32000).decode("utf-8",errors="replace")
+            return result.returncode,output.read(4<<20).decode("utf-8"),errors.read(32000).decode("utf-8",errors="replace")
     except subprocess.TimeoutExpired as error:
         raise ValueError("CLI не ответил вовремя. Проверьте подключение и повторите запрос.") from error
     except OSError as error:
@@ -368,7 +371,7 @@ def run_cli(args, cwd, env, *, prompt="", timeout=180):
 
 def parse_json(stdout):
     try:
-        value = json.loads(stdout)
+        value = generation.strict_json(stdout)
     except ValueError:
         return {}
     return value if isinstance(value,dict) else {}
@@ -459,23 +462,48 @@ def invocation(key,cwd,prompt,originals=()):
 
 
 def extract_answer(key, stdout):
-    if key=="codex":
-        answer = ""
-        for line in stdout.splitlines():
-            event = parse_json(line)
-            item = event.get("item") or {}
-            if event.get("type")=="item.completed" and item.get("type")=="agent_message":
-                answer = item.get("text","")
-        return answer
-    value = parse_json(stdout)
-    if key=="claude" and not value:
-        for line in stdout.splitlines():
-            event = parse_json(line)
-            if event.get("type")=="result":
-                value = event
-    if value.get("is_error") or value.get("error"):
+    if len(stdout.encode("utf8")) > 4 << 20:
         return ""
-    return value.get({"claude":"result","gemini":"response","grok":"text"}[key],"")
+    if key in ("gemini","grok"):
+        event = parse_json(stdout)
+        if event.get("error") or event.get("tool_calls") or event.get("is_error"):
+            return ""
+        answer = event.get("response" if key=="gemini" else "text")
+        return answer if isinstance(answer,str) else ""
+    answer = ""
+    complete = False
+    for line in stdout.splitlines():
+        event = parse_json(line)
+        if complete or not event or event.get("error") or event.get("is_error") or event.get("tool_calls"):
+            return ""
+        kind = event.get("type")
+        if key=="codex":
+            if kind=="turn.completed":
+                complete = True
+            elif kind in ("item.started","item.completed","item.updated"):
+                item = event.get("item")
+                if not isinstance(item,dict) or item.get("type") not in ("reasoning","agent_message"):
+                    return ""
+                if kind=="item.completed" and item["type"]=="agent_message":
+                    answer = item.get("text")
+            elif kind not in ("thread.started","turn.started"):
+                return ""
+        elif key=="claude":
+            if kind=="result":
+                if event.get("subtype")!="success" or event.get("is_error") is not False:
+                    return ""
+                answer = event.get("result")
+                complete = True
+            elif kind=="assistant":
+                message = event.get("message")
+                if not isinstance(message,dict) or message.get("stop_reason") not in (None,"end_turn"):
+                    return ""
+                blocks = message.get("content")
+                if not isinstance(blocks,list) or any(not isinstance(b,dict) or b.get("type") not in ("text","thinking") for b in blocks):
+                    return ""
+            elif kind!="system" or event.get("subtype")!="init":
+                return ""
+    return answer if complete and isinstance(answer,str) else ""
 
 
 def invoke(key,prompt,originals=()):

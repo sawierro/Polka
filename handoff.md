@@ -57,3 +57,6 @@ cloud_cli.py ограничивает копию 256 МиБ, сверяет SHA-
 
 ### 04, 05, 07. Первая проверка локальных вызовов
 generation.py, engine.py, study.py, hints.py, selection_tools.py, synthesis.py. Перед chat/generate требуется единственный локальный тег с digest, затем done=true и done_reason=stop, непустой текст без действий, строгий JSON для структурированных ответов. Тестовые протоколы tests/check.py и tests/test_excerpts.py обновлены. python -B -m unittest discover -s tests -p 'test_*.py' — 44 прошли, включая tests/test_generation.py. Совместимость с реальными версиями не подтверждена. При откате вернуть вызывающие модули вместе с generation.py, отключить генерацию до проверки. Общие метаданные, лимиты и статус доставки ещё не реализованы.
+
+### 08. Финал CLI
+cloud_cli.py, tests/test_cloud_cli.py. Для Codex нужен turn.completed, для Claude — успешный result. Неоднозначные события и некорректный UTF-8 отвергаются. python -m unittest tests.test_cloud_cli — 14 прошли на заглушках. Потоковое ограничение вывода и отмена ещё нужны. До подтверждения версий при откате выбрать local для всех задач.
