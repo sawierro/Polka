@@ -1169,7 +1169,7 @@ function tutorPage(sheet){
 
 }
 function bibliography(style){
- const used=new Set([...desk.draft.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1])));
+ const used=new Set([...(desk.draft||'').matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1])));
  const books=new Map();
  for(const n of used){
   const x=desk.quotes[n-1];
@@ -1207,28 +1207,61 @@ function editorPage(sheet){
    metadata.append(field(k,name,entry,1));
   }
  });
+ const history=make('details');
+ function drawReports(){
+  history.replaceChildren(make('summary','Предложения и версии'));
+  for(const item of [...(desk.reports||[])].reverse()){
+   const row=make('article');
+   const label={plan:'План',draft:'Черновик',verify:'Проверка',compare:'Сравнение'}[item.action];
+   row.append(make('strong',label+' · '+new Date(item.date).toLocaleString('ru')+(item.stale?' · прежняя версия':'')),
+     make('pre',item.output));
+   if(['plan','draft'].includes(item.action)&&!item.dismissed){
+    const target=item.action==='draft'?draft:plan;
+    row.append(button('Применить',()=>{
+     if(item.refs.some((id,i)=>desk.quotes[i]?.entryId!==id))throw Error('Состав цитат изменился.');
+     if(target.value&&!confirm('Заменить текущий текст? Прежняя версия останется в истории.'))return;
+     item.previous=target.value;
+     item.dismissed=true;
+     target.value=item.output;
+     target.oninput();
+     drawReports();
+    }),button('Отклонить',()=>{item.dismissed=true;saveDesk();drawReports()}));
+   }
+   if(item.previous!==undefined)row.append(button('Восстановить предыдущую версию',()=>{
+    const target=item.action==='draft'?draft:plan;
+    [target.value,item.previous]=[item.previous,target.value];
+    target.oninput();
+   }));
+   history.append(row);
+  }
+ }
+ drawReports();
  async function run(action){
-  const job=beginRun(desk,'report',()=>[desk.draft,desk.plan,desk.edits,desk.quotes]);
-  const sources=desk.quotes.map((x,i)=>({ref:'['+(i+1)+']',text:x.original,comment:x.comment}))
-   .filter(x=>action!=='verify'||!draft.value.match(/\[\d+\]/)||draft.value.includes(x.ref));
+  const job=beginRun(desk,'editor-'+action,()=>[desk.draft,desk.plan,desk.edits,desk.quotes]);
+  const sources=desk.quotes.map((x,i)=>({id:x.entryId,ref:'['+(i+1)+']',text:x.original,comment:x.comment}));
   if(!sources.length)throw Error('Сохраните цитаты или проверьте номера ссылок');
+  const snapshot={plan:plan.value,draft:draft.value,refs:sources.map(x=>x.id)};
   const text=JSON.stringify({plan:plan.value,draft:action==='verify'?draft.value:'',sources});
   report.textContent='Читаю цитаты…';
-  const output=(await call('write',{action,text})).text;
+  const output=(await call('write',{operation:job.id,action,text})).text;
   if(job.state()==='obsolete')return;
-  if(job.state()==='changed'){report.textContent='Материалы изменились. Предложение для сравнения\n'+output;return}
-  if(action==='plan'&&!plan.value){plan.value=output;plan.oninput()}
-  else if(action==='draft'&&!draft.value){draft.value=output;draft.oninput()}
-  desk.report=report.textContent=output;
+  const stale=job.state()==='changed';
+  (desk.reports??=[]).push({...snapshot,action,id:job.id,date:Date.now(),stale,output});
+  report.textContent=stale?'Материалы изменились. Отчёт сохранён для прежней версии.':output;
+  history.open=true;
+  drawReports();
   saveDesk();
  }
  const style=choice('style',{'ГОСТ':'ГОСТ · книги','APA':'APA · книги'});
  const refs=make('p');
  sheet.append(citations,plan,button('План из заметок',()=>run('plan')),draft,
   button('Написать раздел',()=>run('draft')),button('Проверить тезисы',()=>run('verify')),
-  button('Сравнить цитаты',()=>run('compare')),report,metadata,style,
+  button('Сравнить цитаты',()=>run('compare')),report,history,metadata,style,
   button('Список литературы',()=>{refs.textContent=bibliography(style.value)||'Добавьте ссылки в черновик'}),refs,
   button('Скачать .md',()=>{
+   const bib=bibliography(style.value);
+   if(bib.includes('Цитата отсутствует'))throw Error('Исправьте ссылки перед экспортом.');
+   if(/\[(автор|год|издательство|город)\]/.test(bib)&&!confirm('В библиографии есть пропуски. Скачать с пометками?'))return;
    const a=make('a');
    a.href=URL.createObjectURL(new Blob([draft.value+'\n\n'+bibliography(style.value)],{type:'text/markdown'}));
    a.download=(current()?.name||'Полка')+'.md';
