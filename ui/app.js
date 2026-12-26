@@ -759,6 +759,8 @@ function mergeDesk(base,mine,theirs,choose){
  function merge(a,b,c,path){
   if(same(a,b))return c;
   if(same(a,c)||same(b,c))return b;
+  // Keep the text, edit counter and alignment of a record together.
+  if(a?.entryId&&b?.entryId&&c?.entryId)return choose(path,b,c)?b:c;
   if([a,b,c].every(x=>x&&typeof x==='object'&&!Array.isArray(x))){
    const entries=[];
    for(const k of new Set([...Object.keys(b),...Object.keys(c)])){
@@ -853,13 +855,48 @@ function button(label,fn){
  b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){alert(e.message)}finally{b.disabled=false}};
  return b;
 }
+const activeRuns=new WeakMap();
+function beginRun(obj,key,source){
+ const project=deskKey,session=desk,id=crypto.randomUUID();
+ const snapshot=()=>JSON.stringify([source(),obj[key],obj.edits?.[key]]);
+ const initial=snapshot();
+ const runs=activeRuns.get(obj)||new Map();
+ activeRuns.set(obj,runs);
+ runs.set(key,id);
+ return {id,state(){
+  if(project!==deskKey||session!==desk||runs.get(key)!==id||
+    (obj!==desk&&!desk.quotes.includes(obj)&&!desk.cards.includes(obj)))return 'obsolete';
+  return initial===snapshot()?'current':'changed';
+ }};
+}
+function editField(obj,key,value){
+ obj[key]=value;
+ obj.edits??={};
+ obj.edits[key]=(obj.edits[key]||0)+1;
+ if(key==='translation'){
+  obj.manual=true;
+  obj.alignment=[];
+  obj.translationWarnings=[];
+ }
+}
+function acceptTranslation(x,proposal){
+ if(!desk.quotes.includes(x)||x.history?.some(v=>v.run===proposal.run))return;
+ (x.history??=[]).push({run:proposal.run,translation:x.translation,manual:x.manual||false,alignment:x.alignment||[]});
+ x.translation=proposal.text;
+ x.manual=false;
+ x.alignment=proposal.pairs;
+ x.translationWarnings=proposal.pairs.some(unit=>unit.unchanged)?['Часть текста оставлена в оригинале.']:[];
+ x.proposal=null;
+ saveDesk();
+ showPage(page);
+}
 function field(key,placeholder,obj=desk,rows=3){
  const input=make('textarea');
  input.rows=rows;
  input.placeholder=placeholder;
  input.setAttribute('aria-label',placeholder);
  input.value=obj[key]||'';
- input.oninput=()=>{obj[key]=input.value;saveDesk()};
+ input.oninput=()=>{editField(obj,key,input.value);saveDesk()};
  return input;
 }
 function showPage(name,open=true){
@@ -883,19 +920,30 @@ function quotesPage(sheet){
   card.append(make('strong','['+(i+1)+'] '+x.path+' · '+x.loc),make('blockquote',x.original),
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{
-    const session=desk, pairs=[];
-    const settings={profile:$('profile').value,topic:$('topic').value,
-     glossaryVersion:await call('topics').then(data=>data.glossary_version).catch(()=>null)};
-    const progress=make('small');
+    const run=beginRun(x,'translation',()=>[x.original,$('profile').value,$('topic').value,desk.glossary]);
+    const version=()=>call('topics').then(data=>data.glossary_version);
+    const settings={profile:$('profile').value,topic:$('topic').value,glossaryVersion:await version()};
+    const progress=make('small'),pairs=[];
     for(const unit of translationUnits(x.original))pairs.push(await translatedUnit(unit,settings,progress));
-    if(session!==desk)return;
-    x.translationWarnings=pairs.some(unit=>unit.unchanged)?['Часть текста оставлена в оригинале.']:[];
-    x.alignment=pairs;
-    x.translation=translationText(pairs);
-    saveDesk();
-    showPage(page);
+    const glossary=await version();
+    if(run.state()==='obsolete')return;
+    const proposal={run:run.id,text:translationText(pairs),pairs,settings};
+    if(run.state()==='current'&&!x.manual&&settings.glossaryVersion===glossary){
+     acceptTranslation(x,proposal);
+    }else{
+     x.proposal=proposal;
+     saveDesk();
+     showPage(page);
+    }
    }),
    button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
+  if(x.proposal){
+   const proposal=x.proposal,preview=make('blockquote',proposal.text);
+   preview.hidden=true;
+   card.append(make('p','Есть другой вариант перевода'),button('Сравнить',()=>preview.hidden=!preview.hidden),
+    preview,button('Применить',()=>acceptTranslation(x,proposal)),
+    button('Оставить моё',()=>{x.proposal=null;saveDesk();showPage(page)}));
+  }
   if(x.alignment?.length&&x.translation===translationText(x.alignment)){
    for(const warning of x.translationWarnings||[])card.append(make('p',warning,'translationWarning'));
    const preview=make('p');
@@ -1010,6 +1058,7 @@ function tutorPage(sheet){
  async function ask(check){
   if(!box.value.trim()||busy)return;
   const question=box.value.trim(),session=desk;
+  const run=beginRun(desk,'question',()=>[desk.start,desk.glossary,model.value,english.checked,picked().map(b=>b.signature)]);
   if(question.length>750)throw Error('Введите до 750 символов');
   busy=true;
   buttons();
@@ -1031,6 +1080,7 @@ function tutorPage(sheet){
    const sources=items.slice(0,2);
    const answer=await cloudRun('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
     glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body),items:sources},provider);
+   if(run.state()!=='current')return;
    session.turns.push({...answer,question,sources,model:answer.model||model.value});
    session.question='';
    saveDesk();
@@ -1106,14 +1156,15 @@ function editorPage(sheet){
   }
  });
  async function run(action){
-  const session=desk;
+  const job=beginRun(desk,'report',()=>[desk.draft,desk.plan,desk.edits,desk.quotes]);
   const sources=desk.quotes.map((x,i)=>({ref:'['+(i+1)+']',text:x.original,comment:x.comment}))
    .filter(x=>action!=='verify'||!draft.value.match(/\[\d+\]/)||draft.value.includes(x.ref));
   if(!sources.length)throw Error('Сохраните цитаты или проверьте номера ссылок');
   const text=JSON.stringify({plan:plan.value,draft:action==='verify'?draft.value:'',sources});
   report.textContent='Читаю цитаты…';
   const output=(await call('write',{action,text})).text;
-  if(session!==desk)return;
+  if(job.state()==='obsolete')return;
+  if(job.state()==='changed'){report.textContent='Материалы изменились. Предложение для сравнения\n'+output;return}
   if(action==='plan'&&!plan.value){plan.value=output;plan.oninput()}
   else if(action==='draft'&&!draft.value){draft.value=output;draft.oninput()}
   desk.report=report.textContent=output;
@@ -1140,17 +1191,17 @@ function examPage(sheet){
  const cards=desk.cards.filter(c=>picked().some(b=>b.id===c.source.book));
  const due=cards.filter(c=>c.due<=Date.now());
  sheet.append(topics,button('Создать диагностику',async()=>{
-  const session=desk;
+  const job=beginRun(desk,'topics',()=>picked().map(b=>b.signature));
   const lines=topics.value.split('\n').map(s=>s.trim()).filter(Boolean);
   if(!lines.length||!picked().length)throw Error('Введите темы и выберите книги');
   for(const topic of lines){
-   if(session!==desk)return;
+   if(job.state()!=='current')return;
    status.textContent='Готовлю вопрос · '+topic;
    const r=await call('search',{q:topic,ids:picked().map(b=>b.id),scoped:true,semantic:$('semantic').checked});
    const source=r.items[0];
    if(!source){status.textContent='Нет материалов · '+topic;continue}
    const question=(await call('write',{action:'quiz',text:topic+'\n'+source.body})).text;
-   if(session!==desk)return;
+   if(job.state()!=='current')return;
    desk.cards.push({source,topic,question,due:0,level:0,attempts:[]});
    saveDesk();
   }
@@ -1172,10 +1223,10 @@ function examPage(sheet){
   const response=field('response','Ваш ответ',c);
   task.replaceChildren(make('h4',c.question),response,button('Оценить ответ',async()=>{
    if(!response.value.trim())return;
-   const session=desk;
+   const job=beginRun(c,'response',()=>[c.question,c.source,c.attempts]);
    const text=JSON.stringify({question:c.question,excerpt:c.source.body,answer:response.value});
    const feedback=(await call('write',{action:'grade',text})).text;
-   if(session!==desk)return;
+   if(job.state()!=='current')return;
    const ok=/^OK\b/i.test(feedback.trim());
    c.attempts.push({answer:response.value,feedback,ok,date:Date.now()});
    c.response='';
