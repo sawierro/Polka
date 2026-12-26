@@ -72,6 +72,12 @@ class Job:
             if not changed.rowcount:
                 raise Stopped()
 
+    def prior(self,number,version):
+        with engine.database() as db:
+            row=db.execute("SELECT result FROM generation_steps WHERE job=? AND step=? AND version=?",
+                           (self.key,number,version)).fetchone()
+            return json.loads(row[0]) if row else None
+
     def record(self,number,version,result):
         with transaction() as db:
             changed=db.execute("""UPDATE generation_jobs SET delivery='CONFIRMED' WHERE id=? AND
@@ -100,7 +106,7 @@ def claim(key,route,data):
         if row and row['status']=='done':
             job=Job(key,row['generation'],json.loads(row['result']))
         else:
-            if row and (row['delivery']=='UNKNOWN' or row['expires']>time.time()):
+            if row and ((row['delivery']=='UNKNOWN' and route=='/cloud') or row['expires']>time.time()):
                 raise Conflict('Запрос уже выполняется или мог быть отправлен. Проверьте статус.')
             generation=row['generation']+1 if row else 1
             db.execute("""INSERT INTO generation_jobs(id,route,fingerprint,status,generation,expires,delivery)

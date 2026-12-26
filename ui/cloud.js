@@ -173,6 +173,8 @@
 
  window.cloudRun=async(route,data,selected)=>{
   const key=selected||await cloudProvider(route);
+  const pending=queued.get(route);
+  if(pending&&pending.provider!==key)throw Error('Получатель изменился. Заново выберите вложения или очистите подборку.');
   if(key==='local'){
    if(route!=='tutor')return call(route,data);
    const {items,...local}=data;
@@ -181,8 +183,9 @@
   let provider=(await load()).providers[key];
   if(!provider?.installed)provider=(await load(true)).providers[key];
   if(!provider?.installed)throw Error('Клиент '+(provider?.cli||key)+' не найден. Установите CLI и выполните «'+provider?.login+'».');
-  const pending=queued.get(route);
-  if(!pending||pending.provider!==key)return runCloud(route,key,data);
+  if(!pending)return runCloud(route,key,data);
+  const revision=settings.revision;
+  const operation=data.operation||crypto.randomUUID();
   queued.delete(route);
   let files;
   try{files=await readFiles(pending.files,provider)}
@@ -190,6 +193,16 @@
    if(!queued.has(route))queued.set(route,pending);
    throw error;
   }
-  return runCloud(route,key,data,{books:pending.books,files});
+  try{
+   return await runCloud(route,key,{...data,operation},{revision,books:pending.books,files});
+  }catch(error){
+   const state=await call('job',{operation,action:'status'}).catch(()=>null);
+   if(state?.delivery==='NOT_SENT'){
+    if(!queued.has(route))queued.set(route,pending);
+    throw Error(error.message+' Отправки не было. Проверьте вложения в настройках.');
+   }
+   const names=[...pending.books.map(b=>'книга '+b.id),...pending.files.map(f=>f.name)];
+   throw Error(error.message+' Материалы могли быть отправлены ('+names.join(', ')+'). Для повтора выберите их заново.');
+  }
  };
 })();

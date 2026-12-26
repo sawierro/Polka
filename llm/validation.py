@@ -1,5 +1,7 @@
 """Validation boundary for non-streaming Ollama responses."""
 import json
+import hashlib
+from . import jobs
 from . import gateway
 
 
@@ -46,6 +48,14 @@ def local_call(transport,endpoint,request,timeout):
     if (len(matches)!=1 or not matches[0].get('digest') or matches[0].get('remote_host')
             or matches[0].get('remote_model')):
         raise ValueError('Локальность модели не подтверждена. Проверьте установку модели в Ollama.')
+    job=jobs.active.get()
+    if job:
+        version=hashlib.sha256(json.dumps([1,endpoint,matches[0]['digest'],request],sort_keys=True).encode()).hexdigest()
+        step=gateway.attempt.get()['attempt']
+        prior=job.prior(step,version)
+        if prior is not None:
+            gateway.log('RESTORED')
+            return prior
     gateway.sent()
     reply = transport(endpoint,request,timeout=timeout)
     if (not isinstance(reply,dict) or reply.get('done') is not True or reply.get('done_reason')!='stop'
@@ -63,4 +73,7 @@ def local_call(transport,endpoint,request,timeout):
         parsed = strict_json(content)
         if isinstance(schema,dict):
             validate(parsed,schema)
+    if job:
+        jobs.checkpoint()
+        job.record(step,version,reply)
     return reply

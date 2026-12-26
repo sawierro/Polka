@@ -97,6 +97,13 @@ def call(provider,prompt,timeout,adapter,*,output=None):
             log("LIMIT")
             raise ValueError("Исчерпан лимит операции. Уменьшите объём материалов.")
         log("START")
+        job=jobs.active.get()
+        version=hashlib.sha256(json.dumps([1,provider,prompt],sort_keys=True).encode()).hexdigest()
+        if job and provider!="ollama":
+            cached=job.prior(number,version)
+            if cached is not None:
+                log("RESTORED")
+                return cached
         try:
             if provider=="ollama":
                 if not local_slot.acquire(timeout=min(timeout,remaining)):
@@ -111,9 +118,7 @@ def call(provider,prompt,timeout,adapter,*,output=None):
             else:
                 result=adapter(min(timeout,remaining))
             jobs.checkpoint()
-            job=jobs.active.get()
-            if job:
-                version=hashlib.sha256(json.dumps([provider,prompt],sort_keys=True).encode()).hexdigest()
+            if job and provider!="ollama":
                 job.record(number,version,result)
         except Exception as exc:
             state["duration"]=monotonic()-start

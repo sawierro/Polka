@@ -39,3 +39,18 @@ class Jobs(unittest.TestCase):
         with self.assertRaises(jobs.Stopped):
             with jobs.claim('early','/explain',{}):
                 self.fail()
+
+    def test_resume_confirmed_step(self):
+        calls=[]
+        def execute(timeout):
+            calls.append(1)
+            gateway.sent()
+            return 'ok'
+        with self.assertRaises(RuntimeError):
+            with jobs.claim('retry','/synthesis',{}):
+                gateway.call('codex','a',5,execute)
+                raise RuntimeError()
+        with gateway.operation(),jobs.claim('retry','/synthesis',{}) as job:
+            self.assertEqual(gateway.call('codex','a',5,execute),'ok')
+            job.finish({'answer':'ok'})
+        self.assertEqual(calls,[1])
