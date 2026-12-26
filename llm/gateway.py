@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import json
+import hashlib
 import secrets
 from threading import Lock
 from time import monotonic
@@ -48,7 +49,14 @@ def log(status):
         events.append(dict(state,status=status,time=monotonic()))
 
 
+local_slot=Lock()
+
+
 def sent():
+    from . import jobs
+    job=jobs.active.get()
+    if job:
+        job.update("delivery='UNKNOWN',calls=calls+1",())
     if attempt.get() is not None:
         attempt.get()["delivery"]="UNKNOWN"
         log("SENT")
@@ -65,6 +73,8 @@ def reserve_local(request):
 
 
 def call(provider,prompt,timeout,adapter,*,output=None):
+    from . import jobs
+    jobs.checkpoint()
     op=current.get() or Operation()
     if provider=="ollama":
         size,output=reserve_local(prompt)
@@ -88,7 +98,23 @@ def call(provider,prompt,timeout,adapter,*,output=None):
             raise ValueError("Исчерпан лимит операции. Уменьшите объём материалов.")
         log("START")
         try:
-            result=adapter(min(timeout,remaining))
+            if provider=="ollama":
+                if not local_slot.acquire(timeout=min(timeout,remaining)):
+                    raise TimeoutError()
+                try:
+                    jobs.checkpoint()
+                    remaining=op.deadline-monotonic()
+                    if remaining<=0:raise TimeoutError()
+                    result=adapter(min(timeout,remaining))
+                finally:
+                    local_slot.release()
+            else:
+                result=adapter(min(timeout,remaining))
+            jobs.checkpoint()
+            job=jobs.active.get()
+            if job:
+                version=hashlib.sha256(json.dumps([provider,prompt],sort_keys=True).encode()).hexdigest()
+                job.record(number,version,result)
         except Exception as exc:
             state["duration"]=monotonic()-start
             log("TIMEOUT" if isinstance(exc,TimeoutError) else "INVALID")

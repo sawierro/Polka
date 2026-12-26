@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import tomllib
 
-from llm import validation as generation, gateway
+from llm import validation as generation, gateway, jobs
 import engine
 import readers
 
@@ -384,13 +385,27 @@ def run_cli(args, cwd, env, *, prompt="", timeout=180, guard=None):
             with settings_lock:
                 if guard is not None and preference_snapshot()!=guard:
                     raise ValueError("Провайдер этой задачи изменился. Обновите выбор.")
+                if guard is not None:gateway.sent()
                 result = subprocess.Popen(args,cwd=cwd,env=env,stdin=subprocess.PIPE,
                                           stdout=output,stderr=errors)
-            if guard is not None:gateway.sent()
             with result:
                 try:
-                    result.communicate(prompt.encode("utf-8"),timeout=timeout)
-                except subprocess.TimeoutExpired:
+                    deadline = time.monotonic()+timeout
+                    payload = prompt.encode("utf-8")
+                    while True:
+                        try:
+                            result.communicate(payload,timeout=min(.5,max(0,deadline-time.monotonic())))
+                            break
+                        except subprocess.TimeoutExpired:
+                            payload = None
+                            if time.monotonic()>=deadline:
+                                raise
+                            job=jobs.active.get()
+                            if job and jobs.control(job.key,"status")["status"]=="cancelled":
+                                raise jobs.Stopped()
+                            if output.tell()>4<<20 or errors.tell()>1<<20:
+                                raise ValueError("Превышен объём вывода CLI.")
+                except BaseException:
                     result.kill()
                     result.communicate()
                     raise

@@ -163,7 +163,7 @@
  }
 
  async function runCloud(route,key,data,attachments={}){
-  try{return await call('cloud',{action:'run',route,provider:key,revision:settings?.revision,data,...attachments})}
+  try{return await call('cloud',{action:'run',operation:data.operation,route,provider:key,revision:settings?.revision,data,...attachments})}
   catch(error){
    // Reload the saved provider on the next action if another tab changed it.
    settings=null;

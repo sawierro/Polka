@@ -6,6 +6,9 @@ let state={books:[],notes:[],status:{},vectors:0,total:0},models={models:[]},sel
 function make(tag,txt='',cls=''){let el=document.createElement(tag);el.className=cls;el.textContent=txt;return el}
 function hint(text=''){$('hint').textContent=text;$('hint').hidden=!text}
 async function call(url,data={},file=null){
+ if(['answer','synthesis','tutor','write','tutor-query','explain'].includes(url)||(url==='cloud'&&data.action==='run')){
+  data={...data,operation:data.operation||crypto.randomUUID()};
+ }
  const headers={'X-Shelf':key,'Content-Type':'application/json'};
  if(file){headers['X-Name']=encodeURIComponent(file.name);headers['Content-Type']='application/octet-stream'}
  const r=await fetch('/'+url,{method:'POST',headers,body:file||JSON.stringify(data),cache:'no-store'});
@@ -531,11 +534,18 @@ function showDigest(r){
 }
 $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
+ const operation=crypto.randomUUID();
  const r=result,detail=$('detail').value,strong=$('strongModel').checked;
  busy=true;buttons();
  $('digestInfo').textContent=detail==='full'?'Собираю главу из источников…':'Выделяю главные тезисы…';
  try{
-  const data=await cloudRun('synthesis',{result:{question:r.question,items:r.items},detail,strong});
+  const controls=$('jobControls');
+  controls.replaceChildren(...[['Пауза','pause'],['Продолжить','resume'],['Отменить','cancel']].map(([label,action])=>
+   button(label,async()=>{
+    const job=await call('job',{operation,action});
+    $('digestInfo').textContent=({paused:'Пауза после текущего шага',running:'Выполняется',cancelled:'Остановлено',waiting:'Ожидание'})[job.status]||job.status;
+   })));
+  const data=await cloudRun('synthesis',{operation,result:{question:r.question,items:r.items},detail,strong});
   if(r.saved){
    delete r.saved;
    $('pin').textContent='Сохранить копию';
@@ -543,7 +553,7 @@ $('digest').onclick=async()=>{
   r.digest={title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,detail};
   if(result===r)showDigest(r);
  }catch(e){$('digestInfo').textContent=e.message}
- finally{busy=false;buttons()}
+ finally{$('jobControls').replaceChildren();busy=false;buttons()}
 };
 $('new').onclick=()=>{if(busy)return;result=null;$('results').hidden=true;$('query').value='';$('new').hidden=true;hint();$('intro').hidden=!state.books.some(b=>b.path==='Примеры/Дисперсия.md');$('query').focus()};
 $('search').onsubmit=async ev=>{
@@ -1389,7 +1399,12 @@ $('vaultApply').onclick=async()=>{
 };
 
 $('selectionClose').onclick=()=>selectionDialog.close();
-selectionDialog.addEventListener('close',()=>{actionVersion++});
+let explanationJob;
+selectionDialog.addEventListener('close',()=>{
+ actionVersion++;
+ if(explanationJob)call('job',{operation:explanationJob,action:'cancel'}).catch(fail);
+ explanationJob=null;
+});
 async function openSelectionAction(obsidian){
  const action=selectionAction;
  if(!action)return;
@@ -1405,7 +1420,8 @@ async function openSelectionAction(obsidian){
  selectionDialog.showModal();
  try{
   if(!obsidian){
-   const response=await cloudRun('explain',action);
+   explanationJob=crypto.randomUUID();
+   const response=await cloudRun('explain',{...action,operation:explanationJob});
    if(!current())return;
    status.textContent=[response.model,response.context_expanded?'Контекст расширен':'',response.warning]
     .filter(Boolean).join(' · ');

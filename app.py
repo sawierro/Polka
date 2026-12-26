@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote, quote
 import engine as e
 import readers
-from llm import gateway
+from llm import gateway, jobs
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
@@ -100,100 +100,120 @@ class Handler(BaseHTTPRequestHandler):
             limit=12<<20 if self.path=='/cloud' else 2<<20
             if not 0<n<limit:raise ValueError('Некорректный размер запроса')
             d=json.loads(self.rfile.read(n))
-            if self.path=='/diagnostics':
-                result={'events':gateway.diagnostics(d.get('operation'))}
-            elif self.path=='/cloud':
-                import cloud_cli
-                result=cloud_cli.handle(self.server.cloud_dispatcher,d)
-            elif self.path=='/tutor-query':
-                import study
-                result={'text':study.translate(d['question'],'English',d.get('glossary',''))}
-            elif self.path in ('/explain', '/obsidian-config', '/obsidian-preview', '/obsidian-save'):
-                import selection_tools
-                action = {'/explain': selection_tools.explain, '/obsidian-config': selection_tools.vault_config,
-                          '/obsidian-preview': selection_tools.preview, '/obsidian-save': selection_tools.save}
-                result = action[self.path](d)
-            elif self.path=='/write':
-                import study
-                result={'text':study.write(d)}
-            elif self.path=='/tutor':
-                import study
-                result=study.tutor(d)
-            elif self.path=='/workspace':
-                from workspace_store import workspace
-                result,status=workspace(d)
-                return self.send_data(result,code=status)
-            elif self.path=='/projects':
-                project_file=e.STATE/'projects.json'
-                if 'folders' in d:
-                    with tempfile.NamedTemporaryFile(mode='w',encoding='utf8',dir=project_file.parent,delete=False) as out:
-                        json.dump(d,out,ensure_ascii=False)
-                    os.replace(out.name,project_file)
-                    result=d
-                else:
-                    result=json.loads(project_file.read_text('utf8')) if project_file.exists() else {'folders':[]}
-            elif self.path=='/state':result=e.inventory()
-            elif self.path=='/translate':
-                import offline
-                text=d['text']
-                topic=d.get('topic','')
-                result=offline.checked_translation(text,offline.translate(text,d.get('profile','general'),topic),topic)
-            elif self.path=='/check-translation':
-                import offline
-                original=d['text']
-                translated=d['translated']
-                if not 0<len(original)<=750 or not 0<len(translated)<=5000:
-                    raise ValueError("Проверьте длину перевода")
-                result=offline.checked_translation(original,translated,d.get('topic',''))
-            elif self.path=='/topics':
-                import offline
-                result={'topics':list(offline.glossary()),'chrome':getattr(self.server,'chrome',False),
-                        'glossary_version':offline.glossary_version()}
-            elif self.path=='/model-setup':
-                import model_setup
-                result=model_setup.configure(d)
-            elif self.path=='/models':
-                import study
-                result={'models':list(e.models()),'embed':e.EMBED,'chat':e.CHAT,'strong':e.STRONG}
-                result['tutors']=study.available()
-            elif self.path=='/index':e.launch('index',bool(d.get('ocr')));result={'ok':True}
-            elif self.path=='/embed':e.launch('embed');result={'ok':True}
-            elif self.path=='/cancel':e.cancel.set();result={'ok':True}
-            elif self.path=='/search':
-                q=d.get('q','').strip()
-                if not q or len(q)>750:raise ValueError('Введи вопрос до 750 символов')
-                ids=d.get('ids',[])
-                if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
-                result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True)
-            elif self.path in ('/answer','/synthesis'):
-                import model_setup
-                model=model_setup.model_for('summary',d.get('strong'))
-                if self.path=='/answer':
-                    answer,used_model=e.answer_with_model(d['result'],model)
-                    result={'answer':answer,'model':used_model}
-                else:
-                    import synthesis
-                    result={'answer':synthesis.compose(d['result'],model,d['detail']),'model':model}
-            elif self.path=='/save':result={'id':e.save(d['result'],d.get('operation'))}
-            elif self.path=='/note':result=e.note(int(d['id']))
-            elif self.path=='/delete':
-                with e.database() as con:con.execute('DELETE FROM notes WHERE id=?',(int(d['id']),))
-                result={'ok':True}
-            elif self.path=='/reader':
-                import reader
-                result=reader.handle(d)
-            elif self.path=='/link':
-                ticket=secrets.token_urlsafe(24)
-                self.server.tickets={k:v for k,v in self.server.tickets.items() if v[2]>time.monotonic()}
-                self.server.tickets[ticket]=(int(d['id']),d['signature'],time.monotonic()+60)
-                result={'url':('/source' if d.get('original') is True else '/pdf')+'?ticket='+ticket}
-            else:raise ValueError('Неизвестный запрос')
-            self.send_data(result)
+            if self.path=='/job':
+                return self.send_data(jobs.control(d['operation'],d['action']))
+            if self.path in ('/answer','/synthesis','/explain','/tutor','/write','/tutor-query') or (
+                    self.path=='/cloud' and d.get('action')=='run'):
+                key=d.get('operation') or gateway.current.get().id
+                with jobs.claim(key,self.path,d) as job:
+                    result=job.cached
+                    if result is None:
+                        result,status=self.dispatch(d)
+                        job.finish(result)
+                return self.send_data(result)
+            result,status=self.dispatch(d)
+            self.send_data(result,code=status)
+        except jobs.Stopped:
+            self.send_data({'error':'Задание остановлено. Отправленный запрос мог израсходовать квоту.'},code=409)
+        except jobs.Conflict as ex:
+            self.send_data({'error':str(ex)},code=409)
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as ex:
             code=gateway.current.get().id
             message=str(ex)[:450] if type(ex) is ValueError else 'Не удалось выполнить операцию. Проверьте данные.'
             self.send_data({'error':message+' · '+code[:8],'operation':code},code=400)
+
+    def dispatch(self,d):
+        if self.path=='/diagnostics':
+            result={'events':gateway.diagnostics(d.get('operation'))}
+        elif self.path=='/cloud':
+            import cloud_cli
+            result=cloud_cli.handle(self.server.cloud_dispatcher,d)
+        elif self.path=='/tutor-query':
+            import study
+            result={'text':study.translate(d['question'],'English',d.get('glossary',''))}
+        elif self.path in ('/explain', '/obsidian-config', '/obsidian-preview', '/obsidian-save'):
+            import selection_tools
+            action = {'/explain': selection_tools.explain, '/obsidian-config': selection_tools.vault_config,
+                      '/obsidian-preview': selection_tools.preview, '/obsidian-save': selection_tools.save}
+            result = action[self.path](d)
+        elif self.path=='/write':
+            import study
+            result={'text':study.write(d)}
+        elif self.path=='/tutor':
+            import study
+            result=study.tutor(d)
+        elif self.path=='/workspace':
+            from workspace_store import workspace
+            result,status=workspace(d)
+            return result,status
+        elif self.path=='/projects':
+            project_file=e.STATE/'projects.json'
+            if 'folders' in d:
+                with tempfile.NamedTemporaryFile(mode='w',encoding='utf8',dir=project_file.parent,delete=False) as out:
+                    json.dump(d,out,ensure_ascii=False)
+                os.replace(out.name,project_file)
+                result=d
+            else:
+                result=json.loads(project_file.read_text('utf8')) if project_file.exists() else {'folders':[]}
+        elif self.path=='/state':result=e.inventory()
+        elif self.path=='/translate':
+            import offline
+            text=d['text']
+            topic=d.get('topic','')
+            result=offline.checked_translation(text,offline.translate(text,d.get('profile','general'),topic),topic)
+        elif self.path=='/check-translation':
+            import offline
+            original=d['text']
+            translated=d['translated']
+            if not 0<len(original)<=750 or not 0<len(translated)<=5000:
+                raise ValueError("Проверьте длину перевода")
+            result=offline.checked_translation(original,translated,d.get('topic',''))
+        elif self.path=='/topics':
+            import offline
+            result={'topics':list(offline.glossary()),'chrome':getattr(self.server,'chrome',False),
+                    'glossary_version':offline.glossary_version()}
+        elif self.path=='/model-setup':
+            import model_setup
+            result=model_setup.configure(d)
+        elif self.path=='/models':
+            import study
+            result={'models':list(e.models()),'embed':e.EMBED,'chat':e.CHAT,'strong':e.STRONG}
+            result['tutors']=study.available()
+        elif self.path=='/index':e.launch('index',bool(d.get('ocr')));result={'ok':True}
+        elif self.path=='/embed':e.launch('embed');result={'ok':True}
+        elif self.path=='/cancel':e.cancel.set();result={'ok':True}
+        elif self.path=='/search':
+            q=d.get('q','').strip()
+            if not q or len(q)>750:raise ValueError('Введи вопрос до 750 символов')
+            ids=d.get('ids',[])
+            if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
+            result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True)
+        elif self.path in ('/answer','/synthesis'):
+            import model_setup
+            model=model_setup.model_for('summary',d.get('strong'))
+            if self.path=='/answer':
+                answer,used_model=e.answer_with_model(d['result'],model)
+                result={'answer':answer,'model':used_model}
+            else:
+                import synthesis
+                result={'answer':synthesis.compose(d['result'],model,d['detail']),'model':model}
+        elif self.path=='/save':result={'id':e.save(d['result'],d.get('operation'))}
+        elif self.path=='/note':result=e.note(int(d['id']))
+        elif self.path=='/delete':
+            with e.database() as con:con.execute('DELETE FROM notes WHERE id=?',(int(d['id']),))
+            result={'ok':True}
+        elif self.path=='/reader':
+            import reader
+            result=reader.handle(d)
+        elif self.path=='/link':
+            ticket=secrets.token_urlsafe(24)
+            self.server.tickets={k:v for k,v in self.server.tickets.items() if v[2]>time.monotonic()}
+            self.server.tickets[ticket]=(int(d['id']),d['signature'],time.monotonic()+60)
+            result={'url':('/source' if d.get('original') is True else '/pdf')+'?ticket='+ticket}
+        else:raise ValueError('Неизвестный запрос')
+        return result,200
+
 
 class LibraryServer(ThreadingHTTPServer):
     def serve_forever(self,poll_interval=0.5):
