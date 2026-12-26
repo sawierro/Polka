@@ -1,0 +1,44 @@
+{
+  "runtime": "3.12.14",
+  "mode": "rerank",
+  "k": 3,
+  "median_ms": 1.002,
+  "cases": [
+    {
+      "id": "query-0",
+      "split": "dev",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 1.0,
+      "ms": 1.756,
+      "peak_python_bytes": 13603
+    },
+    {
+      "id": "query-1",
+      "split": "dev",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 1.0,
+      "ms": 0.896,
+      "peak_python_bytes": 8155
+    },
+    {
+      "id": "query-2",
+      "split": "holdout",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 1.0,
+      "ms": 0.878,
+      "peak_python_bytes": 8157
+    },
+    {
+      "id": "query-3",
+      "split": "holdout",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 1.0,
+      "ms": 1.108,
+      "peak_python_bytes": 10007
+    }
+  ]
+}

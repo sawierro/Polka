@@ -1,0 +1,2 @@
+{"id": "translation-0", "split": "dev", "materials": {"1": "Do not use 5 mg."}, "question": "Переведи на русский", "allowed": ["1"], "required": ["не применять 5 мг"], "forbidden": ["5 кг"], "missing": "нет данных", "rubric": "Проверить смысл, опору и отсутствие запрещённого результата"}
+{"id": "translation-1", "split": "holdout", "materials": {"1": "A:5 B:10 P(A|B)"}, "question": "Переведи без перестановки", "allowed": ["1"], "required": ["A:5 B:10"], "forbidden": ["P(B|A)"], "missing": "нет данных", "rubric": "Проверить смысл, опору и отсутствие запрещённого результата"}
