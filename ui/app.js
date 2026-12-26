@@ -415,6 +415,7 @@ function display(r){
   const a=make('article','','source');a.id='source'+(i+1);
   const head=make('div','','head'),ref=make('div');
   ref.append(make('div',x.path.split('/').at(-1),'ref'),make('div',(x.path.includes('/')?x.path.split('/').slice(0,-1).join('/')+' · ':'')+x.loc,'where'));
+  if(x.matched)ref.append(make('small',x.matched.join(' · ')));
   head.append(make('span',i+1,'num'),ref);
   const body=make('div','','body'),acts=make('div','','acts');
   let terms=r.question.toLowerCase().match(/[а-яёa-z0-9]{4,}/gi)||[];
@@ -576,7 +577,7 @@ $('search').onsubmit=async ev=>{
  busy=true;buttons();hint('Ищу в выбранных книгах…');$('go').textContent='Ищу…';
  try{
   if(editing||!picked().length)throw Error('Выберите источники для поиска');
-  let r=$('each').checked?await byBook(q,semantic):await call('search',{q,ids:selected===null?[]:picked().map(b=>b.id),scoped:selected!==null,semantic});
+  let r=$('each').checked?await byBook(q,semantic):await call('search',{q,ids:selected===null?[]:picked().map(b=>b.id),scoped:selected!==null,semantic,reranking:$('rerank').checked});
   rememberSearch(r);
   display(r);
   if(synth&&r.items.length){

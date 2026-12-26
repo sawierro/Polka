@@ -498,7 +498,16 @@ def is_reference_list(body):
         return True
     return False
 
-def retrieval(q,ids,semantic,limit=6,*,scoped=False):
+def rerank(question,candidates):
+    terms=keywords(question)
+    exact=' '.join(terms)
+    def score(row):
+        body=tokens(row['body'])
+        return (exact in ' '.join(body),len(set(terms).intersection(body)),len(set(terms).intersection(tokens(row.get('path','')))))
+    return [row['id'] for row in sorted(candidates,key=score,reverse=True)]
+
+
+def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
     if scoped and not ids:
         return {'question':q,'items':[],'mode':'По словам',
                 'warning':'В подборке нет доступных книг.','answer':''}
@@ -527,10 +536,24 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False):
             if body and is_reference_list(body[0]):
                 rank[key]*=.14
         items=[];bybook={}
-        for k in sorted(rank,key=rank.get,reverse=True):
+        order=sorted(rank,key=rank.get,reverse=True)
+        if reranking:
+            try:
+                pool=[dict(con.execute('SELECT c.id,c.body,b.path FROM chunks c JOIN books b ON c.book=b.id WHERE c.id=?',(i,)).fetchone()) for i in order[:40]]
+                updated=rerank(q,pool)
+                if sorted(updated)==sorted(order[:40]):
+                    order[:40]=updated
+            except (TypeError,ValueError,RuntimeError):
+                warn+=' Переранжирование недоступно. Сохранён исходный порядок.'
+        reasons={key:[] for key in rank}
+        for seq,label in ((lex,'слова'),(precise,'термин'),(vec,'сходство')):
+            for key in seq:
+                reasons[key].append(label)
+        for k in order:
             row=con.execute('SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature FROM chunks c JOIN books b ON b.id=c.book WHERE c.id=?',(k,)).fetchone()
             if not row:continue
             item=excerpts.complete(con,dict(row))
+            item["matched"]=reasons[k]
             book=item['book']
             if any(a['book']==book and (a['body']==item['body'] or
                 (a['loc']==item['loc'] and (a['body'][-70:] in item['body'] or item['body'][-70:] in a['body'])))
