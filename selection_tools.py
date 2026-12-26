@@ -5,6 +5,10 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import tempfile
+import sqlite3
+import hashlib
+import uuid
+from contextlib import closing
 
 import engine
 import model_setup
@@ -208,7 +212,7 @@ def preview(data):
     source = text_field(data, "source", 2000, True)
     title_hint = text_field(data, "title", 750)
     folders, notes, counts = scan(root, title_hint + " " + selection[:1500])
-    candidates = notes[:8]
+    candidates = notes[:5]
     tags = sorted(counts, key=lambda tag: (-len(words(tag) & words(selection[:1500])), -counts[tag], tag))[:30]
     ranked = [n for n in candidates if n[0]]
     default_folder = ranked[0][2] if ranked and ranked[0][2] in folders else ""
@@ -233,22 +237,29 @@ def preview(data):
             "notes": [{"path": n[1], "sample": n[3][:220]} for n in candidates[:5]]}, response_format="json"))
         if not isinstance(proposal, dict):
             raise ValueError("Неверный формат предложения модели.")
+        fallback = {"title","folder","tags","links"}
         name = proposal.get("title")
         if isinstance(name, str) and 0 < len(name) <= 120:
             try:
                 title = safe_title(name.strip())
+                fallback.remove("title")
             except ValueError:
                 pass
         if proposal.get("folder") in choices:
             folder = proposal["folder"]
+            fallback.remove("folder")
         for key, allowed in (("tags", tags), ("links", [n[1] for n in candidates])):
             values = proposal.get(key)
             if isinstance(values, list):
                 chosen = list(dict.fromkeys(v for v in values if isinstance(v, str) and v in allowed))[:5]
+                if len(chosen)==len(values):
+                    fallback.remove(key)
                 if key == "tags":
                     picked_tags = chosen
                 else:
                     links = chosen
+        if fallback:
+            warning = "Шаблон или фильтрация для полей " + ", ".join(sorted(fallback))
     except (ValueError, OSError):
         warning = "Модель не предложила оформление. Использован шаблон по материалам хранилища."
     safe_folder(root, folder)
@@ -275,19 +286,45 @@ def save(data):
     root = vault_root(data)
     folder = safe_folder(root, text_field(data, "folder", 4096))
     title = safe_title(text_field(data, "title", 120, True).strip())
-    markdown = text_field(data, "markdown", 50000, True)
-    for index in range(1, 1001):
-        name = title if index == 1 else f"{title} ({index})"
-        path = folder / (name + ".md")
+    content = text_field(data, "markdown", 50000, True).encode()
+    operation = text_field(data,"operation",128,True) if "operation" in data else uuid.uuid4().hex
+    fingerprint = hashlib.sha256(str(folder/title).encode()+b'\0'+content).hexdigest()
+    with closing(sqlite3.connect(engine.STATE/"note-writes.sqlite3",timeout=10)) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS writes(
+            operation TEXT PRIMARY KEY, fingerprint TEXT, path TEXT, done INTEGER)""")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT fingerprint,path FROM writes WHERE operation=?",(operation,)).fetchone()
+            if prior:
+                path = root/prior[1]
+                if (prior[0]!=fingerprint or path.parent!=folder or not path.is_file()
+                        or path.resolve()!=path or path.stat().st_size!=len(content) or path.read_bytes()!=content):
+                    raise ValueError("Не удалось подтвердить предыдущую запись. Проверьте заметку в хранилище.")
+                db.execute("UPDATE writes SET done=1 WHERE operation=?",(operation,))
+                return {"path":prior[1]}
+            for index in range(1,1001):
+                name = title if index==1 else f"{title} ({index})"
+                path = folder/(name+".md")
+                relative = path.relative_to(root).as_posix()
+                if not os.path.lexists(path) and not db.execute(
+                        "SELECT 1 FROM writes WHERE path=? AND done=0",(relative,)).fetchone():
+                    break
+            else:
+                raise ValueError("Слишком много одноимённых заметок. Выберите другое имя.")
+            db.execute("INSERT INTO writes VALUES(?,?,?,0)",(operation,fingerprint,relative))
+        temp = None
         try:
-            stream = path.open("x", encoding="utf-8", newline="")
-        except FileExistsError:
-            continue
-        try:
-            with stream:
-                stream.write(markdown)
-        except (OSError, UnicodeError):
-            path.unlink(missing_ok=True)
-            raise
-        return {"path": path.relative_to(root).as_posix()}
-    raise ValueError("Слишком много одноимённых заметок. Выберите другое имя.")
+            with tempfile.NamedTemporaryFile(dir=folder,prefix=".polka-",delete=False) as stream:
+                temp = Path(stream.name)
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if vault_root(data)!=root or folder.resolve()!=folder:
+                raise ValueError("Хранилище изменилось.")
+            os.link(temp,path)
+            with db:
+                db.execute("UPDATE writes SET done=1 WHERE operation=?",(operation,))
+        finally:
+            if temp is not None and folder.resolve()==folder:
+                temp.unlink(missing_ok=True)
+        return {"path":relative}

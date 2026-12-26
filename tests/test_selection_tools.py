@@ -8,6 +8,26 @@ import selection_tools as tools
 
 
 class VaultTests(unittest.TestCase):
+    def test_delivery_is_idempotent(self):
+        data=dict(vault=self.vault,title='Note',markdown='one',operation='abc')
+        self.assertEqual(tools.save(data),tools.save(data))
+        with self.assertRaises(ValueError):
+            tools.save(dict(data,markdown='other'))
+        self.assertEqual(tools.save(dict(data,operation='def'))['path'],'Note (2).md')
+        (self.root/'Note.md').write_text('external')
+        with self.assertRaises(ValueError):
+            tools.save(data)
+        self.assertEqual(len(list(self.root.glob('*.md'))),2)
+
+    def test_hidden_candidate_and_empty_proposal_warn(self):
+        for i in range(7):
+            (self.root/f'N{i}.md').write_text('topic')
+        for proposal in ('{}','{"title":"t","folder":"","tags":[],"links":["N5"]}'):
+            with patch.object(tools,'generate',return_value=proposal):
+                result=tools.preview(dict(vault=self.vault,text='topic',source='book'))
+                self.assertTrue(result['warning'])
+                self.assertNotIn('[[N5]]',result['markdown'])
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

@@ -572,14 +572,26 @@ $('search').onsubmit=async ev=>{
 };
 $('query').onkeydown=ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();$('search').requestSubmit()}};
 for(const b of document.querySelectorAll('.prompt'))b.onclick=()=>{$('query').value=b.textContent;$('search').requestSubmit()};
+const noteOperations=new WeakMap();
 $('pin').onclick=async()=>{
  if(!result||busy)return;
+ const target=result;
+ $('pin').disabled=true;
  try{
-  if(result.saved){if(!confirm('Удалить сохранённую заметку?'))return;await call('delete',{id:result.saved});delete result.saved}
-  else result.saved=(await call('save',{result})).id;
-  $('pin').textContent=result.saved?'Удалить заметку':'Сохранить';
+  if(target.saved){
+   if(!confirm('Удалить сохранённую заметку?'))return;
+   await call('delete',{id:target.saved});
+   delete target.saved;
+  }else{
+   const operation=noteOperations.get(target)||crypto.randomUUID();
+   noteOperations.set(target,operation);
+   target.saved=(await call('save',{result:target,operation})).id;
+  }
+  noteOperations.delete(target);
+  if(result===target)$('pin').textContent=target.saved?'Удалить заметку':'Сохранить';
   await refresh();
  }catch(e){fail(e)}
+ finally{$('pin').disabled=false}
 };
 $('export').onclick=()=>{
  if(!result)return;
@@ -1281,7 +1293,7 @@ function responseOrigin(question,model){
  return {title:question,source:'Вопрос: '+question+'\nМодель: '+(model||'не указана в истории')};
 }
 
-let selectionAction=null, selectionContextMenu=false, actionVersion=0, previewVault='';
+let selectionAction=null, selectionContextMenu=false, actionVersion=0, previewVault='',previewOperation;
 const selectionMenu=$('selectionActions'), selectionDialog=$('selectionDialog');
 function passageSelection(){
  const selection=window.getSelection();
@@ -1415,6 +1427,7 @@ async function openSelectionAction(obsidian){
   const preview=await call('obsidian-preview',{text,source,title,strong,vault:path});
   if(!current())return;
   previewVault=path;
+  previewOperation=crypto.randomUUID();
   $('noteTitle').value=preview.title;
   $('noteFolder').value=preview.folder;
   $('vaultFolders').replaceChildren(...preview.folders.filter(Boolean).map(folder=>new Option(folder,folder)));
@@ -1430,7 +1443,7 @@ $('writeObsidian').onclick=async()=>{
  save.disabled=true;
  status.textContent='Сохраняю заметку…';
  try{
-  const saved=await call('obsidian-save',{vault:previewVault,title:$('noteTitle').value,
+  const saved=await call('obsidian-save',{operation:previewOperation,vault:previewVault,title:$('noteTitle').value,
    folder:$('noteFolder').value,markdown:$('noteMarkdown').value});
   if(selectionDialog.open&&version===actionVersion){
    status.textContent='Сохранено в Obsidian · '+saved.path;

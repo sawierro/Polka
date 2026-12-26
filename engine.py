@@ -632,9 +632,24 @@ def answer_with_model(result,model=CHAT):
             sentences.append(f"{sentence} [{number}]")
     return (" ".join(sentences) or "В найденных отрывках недостаточно данных для ответа."), model
 
-def save(result):
+def save(result,operation=None):
+    raw=json.dumps(result,ensure_ascii=False,sort_keys=True)
+    fingerprint=hashlib.sha256(raw.encode()).hexdigest()
     with database() as con:
-        return con.execute('INSERT INTO notes(stamp,data) VALUES(?,?)',(int(time.time()),json.dumps(result,ensure_ascii=False))).lastrowid
+        con.execute('BEGIN IMMEDIATE')
+        con.execute('CREATE TABLE IF NOT EXISTS saved_ops(operation TEXT PRIMARY KEY,fingerprint TEXT,note INTEGER)')
+        if operation is not None:
+            if not isinstance(operation,str) or not 1<=len(operation)<=128:
+                raise ValueError('Неверная операция сохранения')
+            row=con.execute('SELECT fingerprint,note FROM saved_ops WHERE operation=?',(operation,)).fetchone()
+            if row:
+                if row[0]!=fingerprint or not con.execute('SELECT 1 FROM notes WHERE id=?',(row[1],)).fetchone():
+                    raise ValueError('Сохранённая заметка изменилась или удалена.')
+                return row[1]
+        note_id=con.execute('INSERT INTO notes(stamp,data) VALUES(?,?)',(int(time.time()),raw)).lastrowid
+        if operation is not None:
+            con.execute('INSERT INTO saved_ops VALUES(?,?,?)',(operation,fingerprint,note_id))
+        return note_id
 
 def note(n):
     with database() as con:

@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     import synthesis
                     result={'answer':synthesis.compose(d['result'],model,d['detail']),'model':model}
-            elif self.path=='/save':result={'id':e.save(d['result'])}
+            elif self.path=='/save':result={'id':e.save(d['result'],d.get('operation'))}
             elif self.path=='/note':result=e.note(int(d['id']))
             elif self.path=='/delete':
                 with e.database() as con:con.execute('DELETE FROM notes WHERE id=?',(int(d['id']),))
