@@ -401,12 +401,29 @@ $('files').onchange=async()=>{
  if(errors.length)hint(errors.join(' · '))
 };
 const expandedCards=new WeakMap();
+const omitted=new WeakSet();
+function selectedPassages(r){return r.items.filter(item=>!omitted.has(item))}
+$('generateSelected').onclick=async()=>{
+ if(!result||busy)return;
+ const r={...result,items:selectedPassages(result)};
+ if(!r.items.length)return;
+ busy=true;
+ buttons();
+ try{
+  const data=await cloudRun('answer',{result:r,strong:$('strongModel').checked});
+  Object.assign(r,{answer:data.answer,answerModel:data.model,evidence:data.evidence});
+  display(r);
+ }catch(error){fail(error)}
+ finally{busy=false;buttons()}
+};
 function display(r){
  if(!expandedCards.has(r))expandedCards.set(r,new Set([0]));
  const expanded=expandedCards.get(r);
  result=r;$('intro').hidden=true;$('new').hidden=false;$('results').hidden=false;
  $('mode').textContent=r.mode+(r.saved?' · заметка':'');$('pin').textContent=r.saved?'Удалить заметку':'Сохранить';
  $('title').textContent=r.items.length?'Найденные фрагменты':'Нет совпадений';
+ $('generateSelected').hidden=!!(r.answer||r.digest||r.saved);
+ $('generateSelected').disabled=!selectedPassages(r).length;
  $('tools').hidden=!r.items.length;$('summary').hidden=!r.answer;
  for(const card of $('sources').children)card.observeBody?.disconnect();
  $('sources').replaceChildren();$('answer').replaceChildren();hint(r.warning);
@@ -472,6 +489,18 @@ function display(r){
    showPage('Цитаты');
    $('desk').scrollIntoView();
   };
+  if(!r.saved&&!r.answer&&!r.digest){
+   acts.append(button(omitted.has(x)?'Вернуть в ответ':'Исключить из ответа',()=>{
+    if(busy)return;
+    if(omitted.has(x))omitted.delete(x);else omitted.add(x);
+    display(r);
+   }),button('Закрепить первым',()=>{
+    if(busy)return;
+    omitted.delete(x);
+    r.items=[x,...r.items.filter(item=>item!==x)];
+    display(r);
+   }));
+  }
   acts.append(copy,translate,quote);a.append(head,body,acts);$('sources').append(a);
  }
  $('answerEvidence')?.remove();
@@ -548,6 +577,9 @@ function showDigest(r){
 $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
  const operation=crypto.randomUUID();
+ const included=selectedPassages(result);
+ if(!included.length)return hint('Выберите хотя бы один фрагмент.');
+ if(included.length!==result.items.length)display({...result,items:included});
  const r=result,detail=$('detail').value,strong=$('strongModel').checked;
  busy=true;buttons();
  $('digestInfo').textContent=detail==='full'?'Собираю главу из источников…':'Выделяю главные тезисы…';
@@ -927,6 +959,7 @@ function acceptTranslation(x,proposal){
  x.translation=proposal.text;
  x.manual=false;
  x.alignment=proposal.pairs;
+ x.translationSettings=proposal.settings;
  x.translationWarnings=proposal.pairs.some(unit=>unit.unchanged)?['Часть текста оставлена в оригинале.']:[];
  x.proposal=null;
  saveDesk();
@@ -991,6 +1024,21 @@ function quotesPage(sheet){
     button('Оставить моё',()=>{x.proposal=null;saveDesk();showPage(page)}));
   }
   if(x.alignment?.length&&x.translation===translationText(x.alignment)){
+   if(x.alignment.some(unit=>unit.unchanged)&&x.translationSettings){
+    card.append(button('Повторить проблемные места',async()=>{
+     const run=beginRun(x,'translation',()=>[x.original,x.alignment]);
+     const settings={...x.translationSettings,translationCache:new Map()};
+     if((await call('topics')).glossary_version!==settings.glossaryVersion)throw Error('Словарь изменился. Запустите полный перевод.');
+     const pairs=[];
+     for(const unit of x.alignment){
+      if(run.state()==='obsolete')return;
+      if(!unit.unchanged){pairs.push(unit);continue}
+      try{pairs.push(await translatedUnit(unit,settings,make('small')))}
+      catch{pairs.push(unit)}
+     }
+     if(run.state()==='current')acceptTranslation(x,{run:run.id,pairs,text:translationText(pairs),settings:x.translationSettings});
+    }));
+   }
    for(const warning of x.translationWarnings||[])card.append(make('p',warning,'translationWarning'));
    const preview=make('p');
    x.alignment.forEach((pair,index)=>appendTranslation(preview,{...pair,separator:pair.separator??(index?' ':'')}));

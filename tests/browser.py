@@ -15,6 +15,17 @@ import workspace_store
 
 
 class Browser(unittest.TestCase):
+    def test_select_sources_before_generation(self):
+        tab=self.tab()
+        tab.locator('#synth').uncheck()
+        tab.locator('#query').fill('Synthetic')
+        tab.locator('#go').click()
+        expect(tab.locator('#sources .source')).to_have_count(1)
+        tab.get_by_text('Исключить из ответа',exact=True).click()
+        expect(tab.locator('#generateSelected')).to_be_disabled()
+        tab.get_by_text('Вернуть в ответ',exact=True).click()
+        expect(tab.locator('#generateSelected')).to_be_enabled()
+
     def test_resume_quiz(self):
         import study,json
         attempts=[]
