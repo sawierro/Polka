@@ -833,6 +833,25 @@ function mergeDesk(base,mine,theirs,choose){
  function merge(a,b,c,path){
   if(same(a,b))return c;
   if(same(a,c)||same(b,c))return b;
+  if(a?.entryId&&path.startsWith('/quotes/')){
+   // Obsolete completions must not restore a deleted quote or an older run.
+   if(!c&&(b?.generatedBy||b?.proposal||b?.translationRun))return undefined;
+   if(!b&&(c?.generatedBy||c?.proposal||c?.translationRun))return undefined;
+   if(b&&c){
+    if(b.manual&&same({...a,translationRun:c.translationRun},c))return {...b,translationRun:c.translationRun};
+    if(c.manual&&same({...a,translationRun:b.translationRun},b))return {...c,translationRun:b.translationRun};
+    const machine=q=>q.generatedBy&&q.generatedBy!==a.generatedBy;
+    if(machine(b)&&c.translationRun!==a.translationRun)return c;
+    if(machine(c)&&b.translationRun!==a.translationRun)return b;
+    if(machine(b)&&c.manual||machine(c)&&b.manual){
+     const [generated,edited]=machine(b)?[b,c]:[c,b];
+     if(generated.original!==edited.original)return edited;
+     return {...edited,proposal:{run:generated.generatedBy,text:generated.translation,
+      pairs:generated.alignment,settings:generated.translationSettings}};
+    }
+    if(b.proposal?.run&&b.proposal.run!==a.proposal?.run&&c.translationRun!==a.translationRun)return c;
+   }
+  }
   // Keep the text, edit counter and alignment of a record together.
   if(a?.entryId&&b?.entryId&&c?.entryId)return choose(path,b,c)?b:c;
   if([a,b,c].every(x=>x&&typeof x==='object'&&!Array.isArray(x))){
@@ -885,7 +904,8 @@ function saveDesk(){
  for(const key of ['quotes','turns','cards','searches']){
   for(const entry of s.live[key])entry.entryId??=crypto.randomUUID();
  }
- if(!s.busy)flushDesk(s);
+ if(!s.busy)s.writing=flushDesk(s);
+ return s.writing;
 }
 async function flushDesk(s){
  s.busy=true;
@@ -949,15 +969,24 @@ function editField(obj,key,value){
  obj.edits[key]=(obj.edits[key]||0)+1;
  if(key==='translation'){
   obj.manual=true;
+  obj.generatedBy=null;
   obj.alignment=[];
   obj.translationWarnings=[];
  }
+}
+async function registerTranslation(x,run){
+ const session=sessions.get(deskKey);
+ x.translationRun=run.id;
+ await saveDesk();
+ if(session.error)throw Error('Сначала сохраните тетрадь.');
+ return run.state()!=='obsolete'&&x.translationRun===run.id;
 }
 function acceptTranslation(x,proposal){
  if(!desk.quotes.includes(x)||x.history?.some(v=>v.run===proposal.run))return;
  (x.history??=[]).push({run:proposal.run,translation:x.translation,manual:x.manual||false,alignment:x.alignment||[]});
  x.translation=proposal.text;
  x.manual=false;
+ x.generatedBy=proposal.run;
  x.alignment=proposal.pairs;
  x.translationSettings=proposal.settings;
  x.translationWarnings=proposal.pairs.some(unit=>unit.unchanged)?['Часть текста оставлена в оригинале.']:[];
@@ -996,8 +1025,10 @@ function quotesPage(sheet){
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{
     const run=beginRun(x,'translation',()=>[x.original,$('profile').value,$('topic').value,desk.glossary]);
+    const profile=$('profile').value,topic=$('topic').value;
+    if(!await registerTranslation(x,run))return;
     const version=()=>call('topics').then(data=>data.glossary_version);
-    const settings={translationCache:new Map(),profile:$('profile').value,topic:$('topic').value,glossaryVersion:await version()};
+    const settings={translationCache:new Map(),profile,topic,glossaryVersion:await version()};
     const progress=make('small'),pairs=[];
     for(const unit of translationUnits(x.original)){
      if(run.state()==='obsolete')return;
@@ -1027,6 +1058,7 @@ function quotesPage(sheet){
    if(x.alignment.some(unit=>unit.unchanged)&&x.translationSettings){
     card.append(button('Повторить проблемные места',async()=>{
      const run=beginRun(x,'translation',()=>[x.original,x.alignment]);
+     if(!await registerTranslation(x,run))return;
      const settings={...x.translationSettings,translationCache:new Map()};
      if((await call('topics')).glossary_version!==settings.glossaryVersion)throw Error('Словарь изменился. Запустите полный перевод.');
      const pairs=[];

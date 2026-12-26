@@ -15,6 +15,31 @@ import workspace_store
 
 
 class Browser(unittest.TestCase):
+    def test_translation_in_another_tab(self):
+        workspace_store.workspace(dict(folder='',expected_revision=0,operation='one',
+            changes=dict(quotes=[dict(original='Source.',translation='A',path='test.txt',loc='1')])))
+        a,b=self.tab(),self.tab()
+        held=[]
+        a.route('**/translate',lambda route:held.append(route))
+        a.locator('#sheet').get_by_text('Перевести',exact=True).click()
+        for _ in range(50):
+            if held:break
+            a.wait_for_timeout(50)
+        self.assertTrue(held)
+        b.locator('#sheet textarea').first.fill('B')
+        expect(b.locator('#saveStatus')).to_have_text('Сохранено')
+        held[0].fulfill(json={'text':'C','original_used':False})
+        expect(a.locator('#sheet')).to_contain_text('Оставить моё')
+        expect(a.locator('#saveStatus')).to_have_text('Сохранено')
+        saved=workspace_store.workspace({'folder':''})[0]['data']['quotes'][0]
+        self.assertEqual(saved['translation'],'B')
+        self.assertEqual(saved['proposal']['text'],'C')
+        a.locator('#sheet').get_by_text('Применить',exact=True).click()
+        expect(a.locator('#saveStatus')).to_have_text('Сохранено')
+        saved=workspace_store.workspace({'folder':''})[0]['data']['quotes'][0]
+        self.assertEqual(saved['translation'],'C')
+        self.assertEqual(saved['history'][-1]['translation'],'B')
+
     def test_attachment_once_and_tab_scope(self):
         import cloud_cli
         self.enterContext(patch.object(cloud_cli,'command_prefix',return_value=['fake']))

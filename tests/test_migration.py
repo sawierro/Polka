@@ -33,3 +33,12 @@ class Migration(unittest.TestCase):
             with self.assertRaises(InterruptedError):
                 store.migrate()
         self.assertEqual(store.workspace({'folder':''})[0],initial)
+
+    def test_outdated_machine_run_cannot_write_even_with_current_revision(self):
+        quote=store.workspace({'folder':''})[0]['data']['quotes'][0]
+        quote['translationRun']='new'
+        store.workspace(dict(folder='',expected_revision=0,operation='one',changes={'quotes':[quote]}))
+        invalid=dict(quote,translation='stale',generatedBy='old')
+        with self.assertRaises(ValueError):
+            store.workspace(dict(folder='',expected_revision=1,operation='two',changes={'quotes':[invalid]}))
+        self.assertEqual(store.workspace({'folder':''})[0]['data']['quotes'][0]['translation'],'Правка')

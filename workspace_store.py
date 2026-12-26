@@ -12,6 +12,27 @@ def identify(data):
             item.setdefault('entryId', str(uuid.uuid5(uuid.NAMESPACE_URL, f'{name}/{index}')))
 
 
+def verify_translations(previous, quotes):
+    """CAS covers the document. Also verify the field the model actually read."""
+    old={q['entryId']:q for q in previous}
+    for quote in quotes:
+        run=quote.get('generatedBy')
+        if not run:
+            continue
+        base=old.get(quote['entryId'])
+        if base and base.get('generatedBy')==run and base.get('translation')==quote.get('translation'):
+            continue
+        if not base or base.get('original')!=quote.get('original'):
+            raise ValueError('Цитата удалена или изменена. Повторите перевод.')
+        proposal=base.get('proposal') or {}
+        if proposal.get('run')==run and proposal.get('text')==quote.get('translation'):
+            continue
+        if (base.get('translationRun')!=run or quote.get('translationRun')!=run
+                or base.get('manual') or quote.get('manual')
+                or base.get('edits',{}).get('translation')!=quote.get('edits',{}).get('translation')):
+            raise ValueError('Результат перевода устарел. Повторите перевод.')
+
+
 def workspace(request):
     folder = request['folder']
     if not isinstance(folder, str):
@@ -46,6 +67,8 @@ def workspace(request):
             return dict(folder=folder,revision=previous[1]), 200
         if expected != revision:
             return dict(current,error='Тетрадь изменилась'), 409
+        if 'quotes' in changes:
+            verify_translations(data.get('quotes',[]),changes['quotes'])
         data.update(changes)
         identify(data)
         raw = (row[0] if row else "{}") if split else json.dumps(data,ensure_ascii=False)

@@ -45,3 +45,17 @@ for(const verdict of ['partial','insufficient_evidence','ungradable','incorrect'
  assert.equal(c.level,5);
  assert.equal(c.attempts.length,1);
 }
+const original={entryId:'q',translation:'A',translationRun:'old',original:'source'};
+const auto={...original,translation:'C',generatedBy:'old',alignment:[{translation:'C'}]};
+const manual={...original,translation:'B',manual:true,alignment:[],edits:{translation:1}};
+function mergeQuotes(local,remote){
+ return sandbox.mergeDesk({quotes:[original]},{quotes:[local]},{quotes:remote?[remote]:[]},()=>assert.fail('automatic conflicts must be resolved safely')).quotes;
+}
+assert.equal(mergeQuotes(auto,null).length,0);
+for(const [local,remote] of [[manual,auto],[auto,manual]]){
+ const q=mergeQuotes(local,remote)[0];
+ assert.equal(q.translation,'B');
+ assert.equal(q.proposal.text,'C');
+ assert.equal(q.alignment.length,0);
+}
+assert.equal(mergeQuotes(auto,{...original,translationRun:'new'})[0].translation,'A');
