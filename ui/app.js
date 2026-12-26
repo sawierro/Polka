@@ -1050,7 +1050,7 @@ function passageSelection(){
  after.selectNodeContents(body);
  after.setStart(range.endContainer,range.endOffset);
  return {
-  ...selectable.get(body),text,before:before.toString().slice(-650),after:after.toString().slice(0,650),
+  ...selectable.get(body),text,before:before.toString().slice(-1800),after:after.toString().slice(0,1800),
   strong:$('strongModel').checked
  };
 }
@@ -1146,7 +1146,8 @@ async function openSelectionAction(obsidian){
   if(!obsidian){
    const response=await call('explain',action);
    if(!current())return;
-   status.textContent=response.model;
+   status.textContent=[response.model,response.context_expanded?'Контекст расширен':'',response.warning]
+    .filter(Boolean).join(' · ');
    $('explanation').textContent=response.text;
    $('explanation').hidden=false;
    return;
@@ -1161,7 +1162,8 @@ async function openSelectionAction(obsidian){
    status.append(' ',settings);
    return;
   }
-  const preview=await call('obsidian-preview',{...action,vault:path});
+  const {text,source,title,strong}=action;
+  const preview=await call('obsidian-preview',{text,source,title,strong,vault:path});
   if(!current())return;
   previewVault=path;
   $('noteTitle').value=preview.title;

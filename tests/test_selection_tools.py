@@ -78,12 +78,52 @@ class VaultTests(unittest.TestCase):
         self.assertIn("> цитата", result["markdown"])
         self.assertTrue(result["warning"])
 
-    def test_explanation_passes_selection_separately_and_uses_selected_model(self):
-        passage = {"text": "формула", "before": "до", "after": "после", "source": "стр. 1"}
-        with patch.object(tools, "generate", return_value="Объяснение") as generate:
-            result = tools.explain({**passage, "strong": True})
-        self.assertEqual(result, {"text": "Объяснение", "model": tools.engine.STRONG})
-        self.assertEqual(generate.call_args.args[2], passage)
+class ExplanationTests(unittest.TestCase):
+    passage = {"text": "формула", "before": "д" * 800, "after": "п" * 1000, "source": "стр. 1"}
+
+    @patch.object(tools, "generate", return_value='{"text":"Объяснение","needs_more_context":false}')
+    def test_sufficient_context_uses_selected_model_once(self, generate):
+        result = tools.explain({**self.passage, "strong": True})
+        self.assertEqual(result["text"], "Объяснение")
+        self.assertFalse(result["context_expanded"])
+        generate.assert_called_once()
+        model, _, context = generate.call_args.args
+        self.assertEqual(model, tools.engine.STRONG)
+        self.assertEqual(context, {**self.passage, "before": "д" * 650,
+                                   "after": "п" * 650, "can_expand": True})
+
+    @patch.object(tools, "generate", side_effect=[
+        '{"text":"","needs_more_context":true}',
+        '{"text":"Уточнённое объяснение","needs_more_context":false}',
+    ])
+    def test_model_can_request_larger_context(self, generate):
+        result = tools.explain(self.passage)
+        self.assertEqual(result["text"], "Уточнённое объяснение")
+        self.assertTrue(result["context_expanded"])
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(generate.call_args.args[2], {**self.passage, "can_expand": False})
+
+    @patch.object(tools, "generate", return_value='{"text":"Частичный ответ","needs_more_context":true}')
+    def test_context_limit_stops_retries(self, generate):
+        result = tools.explain(self.passage)
+        self.assertTrue(result["context_expanded"])
+        self.assertTrue(result["warning"])
+        self.assertEqual(generate.call_count, 2)
+
+        generate.reset_mock()
+        result = tools.explain({**self.passage, "before": "до", "after": "после"})
+        self.assertFalse(result["context_expanded"])
+        self.assertTrue(result["warning"])
+        generate.assert_called_once()
+
+    @patch.object(tools, "generate", side_effect=[
+        '{"text":"Частичный ответ","needs_more_context":true}', ValueError("Ollama offline"),
+    ])
+    def test_failed_retry_keeps_first_answer(self, generate):
+        result = tools.explain(self.passage)
+        self.assertEqual(result["text"], "Частичный ответ")
+        self.assertFalse(result["context_expanded"])
+        self.assertIn("не завершился", result["warning"])
 
 
 if __name__ == "__main__":
