@@ -2,6 +2,7 @@
 import json
 import hashlib
 from . import jobs
+from .contracts import Failure, Status
 from . import gateway
 
 
@@ -58,11 +59,21 @@ def local_call(transport,endpoint,request,timeout):
             return prior
     gateway.sent()
     reply = transport(endpoint,request,timeout=timeout)
+    if isinstance(reply,dict):
+        message=reply.get('message')
+        if reply.get('refusal') or (isinstance(message,dict) and message.get('refusal')):
+            raise Failure(Status.REFUSED,'Модель отказалась отвечать.')
+        if reply.get('done_reason')=='length':
+            raise Failure(Status.TRUNCATED,'Ответ не завершён из-за ограничения длины.')
+        state=gateway.attempt.get()
+        if state is not None:
+            for field in ('prompt_eval_count','eval_count'):
+                state[field]=reply.get(field) if type(reply.get(field)) is int else None
     if (not isinstance(reply,dict) or reply.get('done') is not True or reply.get('done_reason')!='stop'
             or reply.get('model',model)!=model or reply.get('error')):
         raise ValueError('Нет подтверждения завершения ответа модели.')
     message = reply.get('message') if endpoint=='chat' else reply
-    if (not isinstance(message,dict) or message.get('role','assistant')!='assistant'
+    if (not isinstance(message,dict) or (endpoint=='chat' and message.get('role')!='assistant')
             or any(obj.get(k) for obj in (message,reply) for k in ('tool_calls','function_call','refusal'))):
         raise ValueError('Ответ отклонён. Вызов инструментов запрещён.')
     content = message.get('content' if endpoint=='chat' else 'response')

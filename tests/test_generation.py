@@ -30,3 +30,13 @@ class GenerationTests(unittest.TestCase):
         for invalid in ('{}{}','{"x":0,"x":1}','NaN'):
             with self.assertRaises(ValueError):
                 strict_json(invalid)
+
+    def test_status_and_role(self):
+        from llm import gateway
+        tags={'models':[dict(name=engine.CHAT,digest='abc')]}
+        for extra,status in (({'done_reason':'length'},'TRUNCATED'),({'refusal':'no'},'REFUSED'),
+                             ({'message':{'content':'missing role'}},'INVALID')):
+            with gateway.operation() as op,patch.object(engine,'ollama',side_effect=[tags,dict(done=True,**extra)]):
+                with self.assertRaises(ValueError):
+                    study.generate([])
+                self.assertEqual(gateway.diagnostics(op.id)[-1]['status'],status)

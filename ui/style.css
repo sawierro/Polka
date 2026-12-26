@@ -231,3 +231,4 @@ input[type=checkbox]{accent-color:#097fe8}
 #cloudClients p{overflow-wrap:anywhere}
 
 #cloudBooks{font-size:13px}
+#logPreview{max-height:18rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -1309,7 +1309,7 @@ function examPage(sheet){
   const lines=topics.value.split('\n').map(s=>s.trim()).filter(Boolean);
   if(!lines.length||!picked().length)throw Error('Введите темы и выберите книги');
   if(desk.diagnostic?.key!==sessionKey()){
-   desk.diagnostic={id:crypto.randomUUID(),key:sessionKey(),steps:lines.map(topic=>({topic,id:crypto.randomUUID(),status:'Ожидает'}))};
+   desk.diagnostic={id:crypto.randomUUID(),key:sessionKey(),steps:lines.map((topic,position)=>({topic,position,id:crypto.randomUUID(),status:'Ожидает'}))};
    saveDesk();
   }
   for(const step of desk.diagnostic.steps){
@@ -1327,7 +1327,9 @@ function examPage(sheet){
     const source=step.source;
     const quiz=await call('exam',{operation:step.id,action:'quiz',source,topic});
     if(job.state()!=='current')return;
-    desk.cards.push({entryId:step.id,source,topic,quiz,question:quiz.question,due:0,level:0,attempts:[]});
+    const at=desk.cards.findIndex(c=>c.diagnostic===desk.diagnostic.id&&c.position>step.position);
+    desk.cards.splice(at<0?desk.cards.length:at,0,{entryId:step.id,diagnostic:desk.diagnostic.id,position:step.position,
+     source,topic,quiz,question:quiz.question,due:0,level:0,attempts:[]});
     step.status='Готово';
    }catch(error){
     if(job.state()!=='current')return;
@@ -1678,3 +1680,18 @@ call('model-setup').then(data=>{
   setupDialog.showModal();
  }
 }).catch(fail);
+
+$('reviewLog').onclick=async()=>{
+ try{
+  const log=await call('diagnostics');
+  $('logPreview').textContent=JSON.stringify(log.events,null,2);
+  $('logPreview').hidden=$('saveLog').hidden=false;
+ }catch(error){fail(error)}
+};
+$('saveLog').onclick=()=>{
+ const link=make('a');
+ link.download='polka-events.json';
+ link.href=URL.createObjectURL(new Blob([$('logPreview').textContent],{type:'application/json'}));
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};

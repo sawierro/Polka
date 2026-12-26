@@ -15,6 +15,39 @@ import workspace_store
 
 
 class Browser(unittest.TestCase):
+    def test_resume_quiz(self):
+        import study,json
+        attempts=[]
+        def generate(messages,**kwargs):
+            payload=json.loads(messages[-1]['content'])
+            if 'topic' in payload:
+                topic=payload['topic']
+                attempts.append(topic)
+                if len(attempts)==2:
+                    raise ValueError('synthetic failure')
+                return json.dumps(dict(question='Какой источник?',reference='Synthetic book',
+                                       criteria=['Тип'],quote='Synthetic book.'))
+            return json.dumps(dict(verdict='correct',score=1,correct_points=['c1'],missing_points=[],
+                                   errors=[],evidence=['quote_1'],feedback='Верно.'))
+        self.enterContext(patch.object(study,'generate',side_effect=generate))
+        tab=self.tab()
+        tab.locator('#pages').get_by_text('Экзамен').click()
+        tab.locator('textarea[placeholder^="Темы"]').fill('Synthetic\nbook\nSynthetic')
+        start=tab.get_by_text('Создать или продолжить диагностику',exact=True)
+        start.click()
+        expect(tab.locator('#sheet')).to_contain_text('из 2')
+        start.click()
+        expect(tab.locator('#sheet')).to_contain_text('из 3')
+        self.assertEqual(attempts,['Synthetic','book','Synthetic','book'])
+        tab.get_by_text('Повторить сейчас',exact=True).first.click()
+        tab.locator('textarea[placeholder="Ваш ответ"]').fill('Synthetic book')
+        tab.get_by_text('Оценить ответ',exact=True).click()
+        expect(tab.locator('#sheet')).to_contain_text('Верно.')
+        expect(tab.locator('#saveStatus')).to_have_text('Сохранено')
+        cards=workspace_store.workspace({'folder':''})[0]['data']['cards']
+        self.assertEqual([c['topic'] for c in cards],['Synthetic','book','Synthetic'])
+        self.assertEqual([c['level'] for c in cards],[1,0,0])
+
     def test_conflict_and_disk_error(self):
         a,b=self.tab(),self.tab()
         for tab in (a,b):

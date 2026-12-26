@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import json
+from .contracts import Failure, Status
 import hashlib
 import secrets
 from threading import Lock
@@ -122,7 +123,11 @@ def call(provider,prompt,timeout,adapter,*,output=None):
                 job.record(number,version,result)
         except Exception as exc:
             state["duration"]=monotonic()-start
-            log("TIMEOUT" if isinstance(exc,TimeoutError) else "INVALID")
+            status=Status.INVALID
+            if isinstance(exc,Failure):status=exc.status
+            elif isinstance(exc,TimeoutError):status=Status.TIMEOUT
+            elif isinstance(exc,jobs.Stopped):status=Status.CANCELLED
+            log(status)
             raise
         state.update(delivery="CONFIRMED",duration=monotonic()-start)
         if monotonic()>op.deadline:

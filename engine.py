@@ -36,7 +36,10 @@ def ollama(endpoint,body=None,timeout=4):
             if len(payload)>24<<20:raise ValueError('Слишком большой ответ')
             return generation.strict_json(payload)
     except urllib.error.HTTPError as ex:
-        raise ValueError(f'Ollama: {ex.code}') from ex
+        status=gateway.Status.RATE_LIMITED if ex.code==429 else gateway.Status.UNAVAILABLE
+        raise gateway.Failure(status,f'Ollama HTTP {ex.code}. Проверьте сервер и повторите позже.') from ex
+    except TimeoutError as ex:
+        raise gateway.Failure(gateway.Status.TIMEOUT,'Истекло время ожидания модели.') from ex
     except (OSError,ValueError) as ex:raise ValueError('Нет ответа от локального Ollama. Проверь запуск и модели.') from ex
 
 def generate_local(endpoint,body,timeout):

@@ -120,8 +120,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as ex:
             code=gateway.current.get().id
-            message=str(ex)[:450] if type(ex) is ValueError else 'Не удалось выполнить операцию. Проверьте данные.'
-            self.send_data({'error':message+' · '+code[:8],'operation':code},code=400)
+            message=str(ex)[:450] if type(ex) is ValueError or isinstance(ex,gateway.Failure) else 'Не удалось выполнить операцию. Проверьте данные.'
+            self.send_data({'error':message+' · '+code[:8],'operation':code,'status':getattr(ex,'status','INVALID')},code=400)
 
     def dispatch(self,d):
         if self.path=='/diagnostics':
