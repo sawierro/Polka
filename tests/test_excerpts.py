@@ -36,12 +36,18 @@ class ContextTests(unittest.TestCase):
         items=[dict(path='Book',loc=str(i),body='Материал '+str(i)+' '+('текст. '*230)) for i in range(9)]
         seen=set()
 
-        def fake(endpoint,request,timeout):
+        def fake(endpoint, request, timeout):
             data=json.loads(request['messages'][1]['content'])
             if 'parts' in data:
                 seen.update(part['source'] for part in data['parts'])
                 response={'notes':[{'id':part['id'],'quote':part['passage'][:10],
                                     'text':'Сводка фрагмента.', 'topic':'Учебник'} for part in data['parts']]}
+            elif 'subjects' in data:
+                response={'sections':[{'heading':'Общий ход рассуждений',
+                                       'ids':[note['id'] for note in data['subjects']]}]}
+            elif 'position' in data:
+                response={'paragraphs':[{'text':'Авторы раскрывают общий принцип через несколько примеров.',
+                                         'ids':[note['id'] for note in data['evidence']]}]}
             else:
                 response={'pairs':[]}
             return {'message':{'content':json.dumps(response)}}
@@ -51,8 +57,26 @@ class ContextTests(unittest.TestCase):
                 seen.clear()
                 output=synthesis.compose({'items':items,'question':'Вопрос'},engine.CHAT,mode)
                 self.assertEqual(seen,set(range(1,10)))
-                self.assertTrue(all(f'[{i}]' in output for i in range(1,10)))
-                self.assertEqual('Подтверждение:' in output,mode=='full')
+                if mode=='brief':
+                    self.assertEqual(len(output.splitlines()),5)
+                    self.assertTrue(all(line.startswith('- ') for line in output.splitlines()))
+                else:
+                    self.assertTrue(all(f'[{i}]' in output for i in range(1,10)))
+                    self.assertIn('### Общий ход рассуждений',output)
+                    self.assertRegex(output,r'примеров\. \[1\] \[2\]')
+                    self.assertNotIn('Подтверждение:',output)
+
+    def test_longread_retries_unsupported_citations(self):
+        group = [
+            {'id':1,'source':1,'quote':'Время 5 минут.', 'idea':'Первый опыт.'},
+            {'id':2,'source':2,'quote':'Время 7 минут.', 'idea':'Второй опыт.'},
+        ]
+        unsupported={'paragraphs':[{'ids':[1,2],'text':'Оба опыта заняли 99 минут.'}]}
+        supported={'paragraphs':[{'ids':[1,2],'text':'Время отличалось: 5 и 7 минут.'}]}
+        with patch.object(synthesis,'ask',side_effect=[unsupported,supported]) as ask:
+            result=synthesis.chapter_paragraphs(engine.CHAT,'Время','Опыт',group,'','complete',[],[])
+        self.assertEqual(result,[('Время отличалось: 5 и 7 минут.',[1,2])])
+        self.assertEqual(ask.call_count,2)
 
     def test_bad_evidence_uses_literal_excerpt(self):
         part={'id':1,'source':1,'passage':'Результат скана: 30 минут. Строка OCR с ошибкой.'}
@@ -75,7 +99,7 @@ class ContextTests(unittest.TestCase):
             proposals, {'conflict':False,'text':''}, {'conflict':True,'text':'Источники дают 30 и 45 минут.'}
         ]) as ask:
             result=synthesis.differences(engine.CHAT,notes)
-        self.assertEqual(result,['Источники дают 30 и 45 минут. [1] [2]'])
+        self.assertEqual(result,[{'text':'Источники дают 30 и 45 минут.','ids':[1,2],'sources':[1,2]}])
         self.assertEqual(ask.call_count,3)
 
 

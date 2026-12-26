@@ -177,3 +177,10 @@ input[type=checkbox]{accent-color:#097fe8}
 #translation:empty{display:none}
 .translationStatus{color:var(--muted)}
 #settings label[for=profile],#settings label[for=topic]{display:block}
+
+.digestLongread{max-width:68ch;font-family:Georgia,serif;font-size:clamp(17px,2.4vw,20px);line-height:1.75;white-space:normal}
+.digestLongread h3{margin:1.4em 0 .45em;font-size:1.15em;line-height:1.4}
+.digestLongread p{margin:0 0 1.05em}
+.digestLongread button,.digestBrief button{font:inherit;font-size:.8em;white-space:nowrap;vertical-align:baseline}
+.digestBrief ul{padding-left:1.35em}
+.digestBrief li+li{margin-top:.45em}

@@ -486,11 +486,28 @@ function showDigest(r){
  $('digestInfo').textContent=r.items.length+' фрагм.';
  if(!r.digest)return;
  $('digestHeading').textContent=r.digest.title;
- const body=make('div');
- renderReferences(body,r.digest.text);
+ const full=r.digest.detail==='full'||r.digest.title==='Подробное саммари';
+ const body=make(full?'article':'div','',full?'digestLongread':'digestBrief');
+ if(full){
+  for(const block of r.digest.text.trim().split(/\n\s*\n/)){
+   const heading=block.match(/^### ([^\n]+)$/);
+   const node=make(heading?'h3':'p');
+   if(heading)node.textContent=heading[1];
+   else renderReferences(node,block);
+   body.append(node);
+  }
+ }else if(r.digest.text.startsWith('- ')){
+  const list=make('ul');
+  for(const line of r.digest.text.split('\n')){
+   const item=make('li');
+   renderReferences(item,line.replace(/^- /,''));
+   list.append(item);
+  }
+  body.append(list);
+ }else renderReferences(body,r.digest.text);
  $('digestBody').replaceChildren(body);
  selectable.set(body,responseOrigin(r.question,r.digest.model));
- if(r.digest.detail==='full'||r.digest.title==='Подробное саммари'){
+ if(full){
   const original=make('button','Показать все исходные фрагменты');
   original.type='button';
   original.onclick=()=>{
@@ -506,14 +523,14 @@ $('digest').onclick=async()=>{
  if(!result?.items.length||busy)return;
  const r=result,detail=$('detail').value,strong=$('strongModel').checked;
  busy=true;buttons();
- $('digestInfo').textContent='Читаю все фрагменты…';
+ $('digestInfo').textContent=detail==='full'?'Собираю главу из источников…':'Выделяю главные тезисы…';
  try{
   const data=await call('synthesis',{result:{question:r.question,items:r.items},detail,strong});
   if(r.saved){
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer,model:data.model,detail};
+  r.digest={title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,detail};
   if(result===r)showDigest(r);
  }catch(e){$('digestInfo').textContent=e.message}
  finally{busy=false;buttons()}
