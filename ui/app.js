@@ -647,7 +647,7 @@ $('translate').onclick=()=>{
  const text=selectedText||query.value.slice(query.selectionStart,query.selectionEnd).trim()||query.value.trim();
  translateText(text);
 };
-const translationCache=new Map();
+
 function translationUnits(text){
  const units=[];
  const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
@@ -697,12 +697,12 @@ function aligned(target,translated,original,after=' '){
 }
 document.addEventListener('scroll',()=>{$('originalTip').hidden=true},true);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.aligned'))$('originalTip').hidden=true});
-async function translatedUnit(unit,{profile,topic,glossaryVersion},progress){
+async function translatedUnit(unit,{profile,topic,glossaryVersion,translationCache},progress){
  if(unit.verbatim)return {...unit,translation:unit.original};
  const pieces=[];
  let unchanged=false;
  for(const piece of passages(unit.original)){
-  const cacheKey=JSON.stringify([profile,topic,glossaryVersion,piece]);
+  const cacheKey=JSON.stringify([deskKey,profile,topic,glossaryVersion,piece]);
   let value=glossaryVersion===null?null:translationCache.get(cacheKey);
   if(!value){
    const text=profile==='chrome'?await chromeTranslation(piece,progress):null;
@@ -728,7 +728,7 @@ async function translateText(text){
  if(!text)return hint('Выделите текст книги или введите его в поле вопроса.');
  const progress=make('small','Перевожу…','translationStatus');
  const body=make('p');
- const settings={profile:$('profile').value,topic:$('topic').value};
+ const settings={translationCache:new Map(),profile:$('profile').value,topic:$('topic').value};
  $('translation').replaceChildren(body,progress);
  $('translate').disabled=true;
  let skipped=0,firstError='';
@@ -922,12 +922,12 @@ function quotesPage(sheet){
    button('Перевести',async()=>{
     const run=beginRun(x,'translation',()=>[x.original,$('profile').value,$('topic').value,desk.glossary]);
     const version=()=>call('topics').then(data=>data.glossary_version);
-    const settings={profile:$('profile').value,topic:$('topic').value,glossaryVersion:await version()};
+    const settings={translationCache:new Map(),profile:$('profile').value,topic:$('topic').value,glossaryVersion:await version()};
     const progress=make('small'),pairs=[];
     for(const unit of translationUnits(x.original))pairs.push(await translatedUnit(unit,settings,progress));
     const glossary=await version();
     if(run.state()==='obsolete')return;
-    const proposal={run:run.id,text:translationText(pairs),pairs,settings};
+    const proposal={run:run.id,text:translationText(pairs),pairs,settings:{...settings,translationCache:undefined}};
     if(run.state()==='current'&&!x.manual&&settings.glossaryVersion===glossary){
      acceptTranslation(x,proposal);
     }else{

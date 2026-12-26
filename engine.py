@@ -4,6 +4,7 @@ import urllib.request, urllib.error
 from pathlib import Path
 from array import array
 from contextlib import contextmanager
+from functools import lru_cache
 from llm import validation as generation, gateway
 import readers
 import excerpts
@@ -42,11 +43,26 @@ def generate_local(endpoint,body,timeout):
     return gateway.call("ollama",body,timeout,
                         lambda seconds:generation.local_call(ollama,endpoint,body,seconds))
 
-def models():
-    ready = {}
-    if (ROOT/"models/potion/model.safetensors").exists() and (ROOT/"models/potion/tokenizer.json").exists():
-        ready[EMBED] = EMBED + ':v1'
+@lru_cache(maxsize=8)
+def file_version(path,stamp):
+    return digest(path,cancellable=False)
 
+
+def embedding_version():
+    components=['mean-pool/l2/float32/256/v2']
+    for name in ('model.safetensors','tokenizer.json'):
+        path=ROOT/'models/potion'/name
+        try:
+            stat=path.stat()
+            components.append(file_version(path,(stat.st_size,stat.st_ino,stat.st_ctime_ns,stat.st_mtime_ns)))
+        except OSError:
+            return None
+    return EMBED+':'+hashlib.sha256('|'.join(components).encode()).hexdigest()
+
+
+def models():
+    version=embedding_version()
+    ready = {EMBED:version} if version else {}
     try:
         items=ollama('tags',timeout=1.5).get('models',[])
         ready.update({x['name']:x.get('digest','') for x in items if x['name'] in (CHAT,STRONG) and not x.get('remote_model') and not x.get('remote_host')})
@@ -321,24 +337,41 @@ def make_vectors(texts,query=False):
     return encode(texts)
 
 def embed():
-    digest_id=models().get(EMBED)
+    digest_id=embedding_version()
     if not digest_id:raise ValueError('Отсутствуют локальные веса '+EMBED)
     with database() as con:
-        con.execute('DELETE FROM vec WHERE model<>?',(digest_id,))
+        con.execute('''CREATE TABLE IF NOT EXISTS vec_stage(
+            id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+            model TEXT, vec BLOB)''')
+        con.execute('DELETE FROM vec_stage WHERE model<>?',(digest_id,))
+        rebuilding=bool(con.execute('SELECT 1 FROM vec WHERE model<>? LIMIT 1',(digest_id,)).fetchone())
+        table='vec_stage' if rebuilding else 'vec'
         total=con.execute('SELECT count(*) FROM chunks').fetchone()[0]
-        n=con.execute('SELECT count(*) FROM vec').fetchone()[0]
+        n=con.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
     start=n if status['task']=='auto' else 0
     while n<total:
         check()
         progress(message=f'Индекс по смыслу · фрагментов: {n-start} из {total-start}',count=n-start,total=total-start)
         with database() as con:
-            batch=con.execute('SELECT id,body FROM chunks WHERE id NOT IN (SELECT id FROM vec) ORDER BY id LIMIT 256').fetchall()
+            batch=con.execute(f'SELECT id,body FROM chunks WHERE id NOT IN (SELECT id FROM {table}) ORDER BY id LIMIT 256').fetchall()
         if not batch:break
         vecs=make_vectors([r['body'] for r in batch])
+        if len(vecs)!=len(batch) or embedding_version()!=digest_id:
+            raise ValueError('Изменился энкодер. Повторите индексацию.')
         with database() as con:
-            con.executemany('INSERT OR REPLACE INTO vec VALUES(?,?,?)',[(r['id'],digest_id,v.tobytes()) for r,v in zip(batch,vecs)])
+            con.executemany(f'INSERT OR REPLACE INTO {table} VALUES(?,?,?)',[(r['id'],digest_id,v.tobytes()) for r,v in zip(batch,vecs)])
         n+=len(batch)
+    if rebuilding:
+        with database() as con:
+            con.execute('BEGIN IMMEDIATE')
+            if con.execute('SELECT 1 FROM chunks c LEFT JOIN vec_stage s ON c.id=s.id AND s.model=? WHERE s.id IS NULL LIMIT 1',(digest_id,)).fetchone():
+                raise ValueError('Индекс ещё не достроен.')
+            check()
+            con.execute('DELETE FROM vec')
+            con.execute('INSERT INTO vec SELECT * FROM vec_stage WHERE model=?',(digest_id,))
+            con.execute('DELETE FROM vec_stage')
     progress(message=f'Готово: {n} фрагментов с векторами.',count=n,total=total)
+
 
 def launch(task,ocr=False, *, candidates=None):
     if not worker.acquire(False):raise ValueError('Индекс уже обновляется')
@@ -365,7 +398,7 @@ def launch(task,ocr=False, *, candidates=None):
 def inventory():
     with database() as con:
         rows=[dict(r) for r in con.execute('SELECT * FROM books ORDER BY path COLLATE NOCASE')]
-        nv=con.execute('SELECT count(*) FROM vec').fetchone()[0]
+        nv=con.execute('SELECT count(*) FROM vec WHERE model=?',(embedding_version(),)).fetchone()[0]
         notes=[dict(r) for r in con.execute("SELECT id,stamp,json_extract(data,'$.question') AS question FROM notes ORDER BY id DESC")]
     current=dict(status)
     current['recent']=bool(current.get('finished') and time.monotonic()-current['finished']<15)
@@ -438,6 +471,7 @@ def vector_search(con,q,ids,model):
     params=[model]+args
     if not con.execute(stmt+' LIMIT 1',params).fetchone():return []
     vec=make_vectors([q],True)[0]
+    if embedding_version()!=model:return []
     cur=con.execute(stmt,params)
     try:import numpy as np
     except ImportError:np=None
@@ -474,7 +508,7 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False):
         precise=term_hits(con,q,ids)
         if semantic:
             try:
-                model=models().get(EMBED)
+                model=embedding_version()
                 if model:vec=vector_search(con,q,ids,model)
                 if vec:
                     clause,args=scope(ids,'c')

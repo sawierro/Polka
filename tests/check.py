@@ -37,6 +37,7 @@ class Tests(unittest.TestCase):
         self.enterContext(patch.object(offline,'root',path))
         self.enterContext(patch.object(e,'term_index',e.build_term_index()))
         self.enterContext(patch.object(e,'make_vectors',vectors))
+        self.enterContext(patch.object(e,'embedding_version',return_value='synthetic'))
         self.enterContext(patch.object(e,'models',return_value={e.EMBED:'synthetic',e.CHAT:'test-2'}))
         self.enterContext(patch.object(e,'OLLAMA','disabled://unplanned/'))
         e.BOOKS=path/'books';e.STATE=path/'data';e.DB=e.STATE/'test.sqlite3'

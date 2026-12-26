@@ -12,10 +12,9 @@ load_lock = Lock()
 
 folder = Path(__file__).parent / "models/potion"
 name = "potion-multilingual-128M"
-version = name + ":v1"
 
-@lru_cache
-def load():
+@lru_cache(maxsize=1)
+def load(version):
     tokenizer = Tokenizer.from_file(str(folder/"tokenizer.json"))
     with safe_open(str(folder/"model.safetensors"), framework="numpy") as f:
         # Finish the upload before closing the memory-mapped weights. The first
@@ -25,7 +24,8 @@ def load():
 
 def encode(texts):
     with load_lock:
-        tokenizer, matrix = load()
+        from engine import embedding_version
+        tokenizer, matrix = load(embedding_version())
     rows = tokenizer.encode_batch(texts, add_special_tokens=False)
     ids = [[i for i in row.ids if i != tokenizer.token_to_id("<unk>")] or [0] for row in rows]
     offsets = np.cumsum([0]+[len(row) for row in ids],dtype=np.int32)

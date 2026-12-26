@@ -47,7 +47,7 @@ def audit():
             count(c.id) AS fragments,count(v.id) AS vectors,count(w.rowid) AS searchable
             FROM books b LEFT JOIN chunks c ON c.book=b.id
             LEFT JOIN vec v ON v.id=c.id AND v.model=? AND length(v.vec)=1024
-            LEFT JOIN words w ON w.rowid=c.id GROUP BY b.id ORDER BY b.path""",(engine.EMBED+":v1",))]
+            LEFT JOIN words w ON w.rowid=c.id GROUP BY b.id ORDER BY b.path""",(engine.embedding_version(),))]
         assert {r["path"] for r in rows} == set(sources)
         assert not db.execute("pragma foreign_key_check").fetchall()
         assert db.execute("pragma quick_check").fetchone()[0]=="ok"
