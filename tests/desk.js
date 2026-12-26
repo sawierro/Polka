@@ -21,3 +21,14 @@ assert.equal(first.state(),'obsolete');
 assert.equal(second.state(),'current');
 vm.runInNewContext('desk.quotes=[]',sandbox);
 assert.equal(second.state(),'obsolete');
+vm.runInNewContext(source.slice(source.indexOf('function recordGrade'),source.indexOf('function examPage')),sandbox);
+const card={level:2,due:123,response:'A',attempts:[]};
+for(const text of ['OK, ошибка','OK','RETRY\n','Отказ','OK\nRETRY']){
+ assert.equal(sandbox.recordGrade(card,'A',text,'a',100),false);
+ assert.equal(card.due,123);
+ assert.equal(card.level,2);
+}
+assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),true);
+assert.equal(card.due,100+7*86400000);
+assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),false);
+assert.equal(card.attempts.length,1);

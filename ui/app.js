@@ -1184,6 +1184,17 @@ function editorPage(sheet){
    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }));
 }
+function recordGrade(card,answer,feedback,id,now){
+ if(typeof feedback!=='string'||card.response!==answer||card.attempts.some(a=>a.id===id))return false;
+ const [mark,...lines]=feedback.split(/\r?\n/);
+ if(!['OK','RETRY'].includes(mark)||!lines.join('').trim()||lines.some(s=>/^(OK|RETRY)\b/.test(s)))return false;
+ const ok=mark==='OK';
+ card.attempts.push({id,answer,feedback,ok,date:now});
+ card.response='';
+ card.level=ok?Math.min(card.level+1,5):0;
+ card.due=now+[600000,86400000,259200000,604800000,1209600000,2592000000][card.level];
+ return true;
+}
 function examPage(sheet){
  const topics=field('topics','Темы по одной на строку. Можно указать названия глав.',desk,3);
  const status=make('p');
@@ -1224,14 +1235,16 @@ function examPage(sheet){
   task.replaceChildren(make('h4',c.question),response,button('Оценить ответ',async()=>{
    if(!response.value.trim())return;
    const job=beginRun(c,'response',()=>[c.question,c.source,c.attempts]);
-   const text=JSON.stringify({question:c.question,excerpt:c.source.body,answer:response.value});
-   const feedback=(await call('write',{action:'grade',text})).text;
-   if(job.state()!=='current')return;
-   const ok=/^OK\b/i.test(feedback.trim());
-   c.attempts.push({answer:response.value,feedback,ok,date:Date.now()});
-   c.response='';
-   c.level=ok?Math.min(c.level+1,5):0;
-   c.due=Date.now()+[600000,86400000,259200000,604800000,1209600000,2592000000][c.level];
+   const answer=response.value;
+   const text=JSON.stringify({question:c.question,excerpt:c.source.body,answer});
+   let feedback;
+   try{feedback=(await call('write',{action:'grade',text})).text}
+   catch(e){throw Error('Не оценено. '+e.message)}
+   if(job.state()==='obsolete'||!response.isConnected)return;
+   if(job.state()!=='current'||!recordGrade(c,answer,feedback,job.id,Date.now())){
+    task.append(make('p','Не оценено. Расписание сохранено без изменений. Ответ для проверки — '+answer));
+    return;
+   }
    saveDesk();
    showPage(page);
    $('sheet').append(make('p',feedback),make('strong','Повторение · '+new Date(c.due).toLocaleString('ru')));
