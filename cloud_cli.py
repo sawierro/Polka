@@ -1,5 +1,6 @@
 """Cloud requests through the user's signed-in, official command-line clients."""
 import base64
+import hashlib
 import binascii
 from dataclasses import dataclass
 import json
@@ -15,6 +16,7 @@ import tomllib
 import engine
 import readers
 
+SNAPSHOT_LIMIT = 256 << 20
 PROMPT_LIMIT = 130_000
 FILE_LIMIT = 6
 BINARY_LIMIT = 8 << 20
@@ -122,18 +124,43 @@ def book_document(selection, remaining):
     import reader
     book,signature,path = reader.book_path(selection)
     ext = readers.suffix(path)
+    if selection.get("format",ext) != ext:
+        raise ValueError("Формат изменился. Обновите выбор книги.")
+    try:
+        with tempfile.TemporaryDirectory(prefix="polka-book-") as directory:
+            snapshot = Path(directory)/("source"+ext)
+            digest = hashlib.sha256()
+            size = 0
+            with path.open("rb") as source, snapshot.open("xb") as target:
+                for chunk in iter(lambda:source.read(1 << 20),b""):
+                    size += len(chunk)
+                    if size > SNAPSHOT_LIMIT:
+                        raise ValueError(f"«{path.name}» больше 256 МБ. Выберите отрывки.")
+                    digest.update(chunk)
+                    target.write(chunk)
+            if "v3:"+digest.hexdigest() != signature:
+                raise ValueError(f"Книга «{path.name}» изменилась. Обновите выбор.")
+            return snapshot_document(snapshot,path.name,ext,signature,remaining)
+    except OSError as exc:
+        raise ValueError(f"Не удалось подготовить «{path.name}». Проверьте файл и свободное место.") from exc
+
+
+def snapshot_document(path,name,ext,signature,remaining):
+    import reader
     if ext == ".pdf":
         total,_ = reader.pdf_info(path,signature)
         if total > 350:
-            raise ValueError(f"Для «{path.name}» выберите найденные отрывки вместо книги целиком (больше 350 страниц).")
+            raise ValueError(f"Для «{name}» выберите найденные отрывки вместо книги целиком (больше 350 страниц).")
+
+        pipeline = reader.recovery_pipeline(readers.gpu_ocr_available(), reader.reader_ocr.tesseract_config())
 
         def pieces():
             with engine.database() as con:
                 for location,body,page in readers.pdf(path,False,lambda *_:None,{"ocr":0,"thin":0}):
                     cached = con.execute(
-                        "SELECT text FROM reader_recovery WHERE signature=? AND page=?",
-                        (signature,page)).fetchone()
-                    candidate = cached[0] if cached else reader.indexed_page_text(con,book,page)
+                        "SELECT text FROM reader_recovery WHERE signature=? AND page=? AND pipeline=?",
+                        (signature,page,pipeline)).fetchone()
+                    candidate = cached[0] if cached else ""
                     if len(candidate)>len(body) and (cached or len(body.strip())<120):
                         body = candidate
                     yield location,body
@@ -148,11 +175,11 @@ def book_document(selection, remaining):
             part = f"{location}\n{body}"
             remaining -= len(part.encode("utf-8"))+2
             if remaining < 0:
-                raise ValueError(f"«{path.name}» не помещается в запрос. Выберите отрывки или меньший файл.")
+                raise ValueError(f"«{name}» не помещается в запрос. Выберите отрывки или меньший файл.")
             blocks.append(part)
     if not blocks:
-        raise ValueError(f"В «{path.name}» не найден читаемый текст. Сначала распознайте нужные страницы в читалке.")
-    return {"имя":path.name,"текст":"\n\n".join(blocks)}
+        raise ValueError(f"В «{name}» не найден читаемый текст. Сначала распознайте нужные страницы в читалке.")
+    return {"имя":name,"текст":"\n\n".join(blocks)}
 
 
 @dataclass(frozen=True)

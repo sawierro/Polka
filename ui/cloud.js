@@ -63,7 +63,7 @@
   const task=$('cloudAttachmentTask').value;
   const provider=$('cloudChoice-'+cloudRoutes[task]).value;
   const books=Array.from($('cloudBooks').selectedOptions,
-   option=>({id:Number(option.value),signature:option.dataset.signature}));
+   option=>({id:Number(option.value),signature:option.dataset.signature,format:option.text.toLowerCase().match(/\.fb2\.zip$|\.[^.]+$/)?.[0]}));
   const current=editing.get(task);
   const files=editFiles?[...$('cloudFiles').files]:(current?.provider===provider?current.files:[]);
   editing.set(task,{provider,books,files});

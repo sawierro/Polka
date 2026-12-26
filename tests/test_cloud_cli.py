@@ -11,6 +11,51 @@ import engine
 
 
 class CloudDispatchTests(unittest.TestCase):
+    def test_replacement_after_validation_does_not_reach_provider(self):
+        import reader
+        self.configured(explain="codex")
+        original = reader.book_path
+        def replace(item):
+            book, signature, path = original(item)
+            path.write_bytes(b"unexpected replacement")
+            return book, signature, path
+        with patch.object(reader,"book_path",side_effect=replace), patch.object(cli,"invoke") as invoke:
+            with self.assertRaisesRegex(ValueError,"измени"):
+                self.run_cloud(books=[engine.inventory()["books"][0]])
+            invoke.assert_not_called()
+
+    def test_snapshot_cleanup_and_limit(self):
+        book = engine.inventory()["books"][0]
+        paths = []
+        def read(snapshot,*args):
+            paths.append(snapshot)
+            (engine.BOOKS/book["path"]).unlink()
+            yield "1",snapshot.read_text(encoding="utf8"),1
+        with patch.object(cli,"SNAPSHOT_LIMIT",1):
+            with self.assertRaises(ValueError):
+                cli.book_document(book,10000)
+        with patch.object(cli.readers,"read",side_effect=read):
+            self.assertTrue(cli.book_document(book,10000)["текст"])
+        self.assertFalse(paths[0].parent.exists())
+        with self.assertRaises(ValueError):
+            cli.book_document(book,10000)
+
+    def test_pdf_snapshot_ignores_old_ocr(self):
+        import reader
+        path = engine.BOOKS/"sample.pdf"
+        path.write_bytes(b"synthetic pdf A")
+        with engine.database() as con:
+            row = con.execute("SELECT id FROM books LIMIT 1").fetchone()
+            signature = engine.digest(path)
+            con.execute("UPDATE books SET path=?,signature=? WHERE id=?",(path.name,signature,row[0]))
+            con.execute("INSERT INTO reader_recovery VALUES(?,?,?,?,?,?,?)",(signature,1,"old","unexpected stale OCR","test",1,0))
+        def pages(snapshot,*args):
+            path.write_bytes(b"replacement B")
+            yield "1",snapshot.read_text(),1
+        with patch.object(reader.reader_ocr,"tesseract_config",return_value=None),patch.object(reader,"pdf_info",return_value=(1,[])),patch.object(cli.readers,"pdf",side_effect=pages):
+            result = cli.book_document(dict(id=row[0],signature=signature),10000)
+            self.assertEqual(result["текст"],"1\nsynthetic pdf A")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

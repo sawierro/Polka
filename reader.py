@@ -39,6 +39,10 @@ def fingerprint(path, stamp):
     return engine.digest(path, cancellable=False)
 
 
+def recovery_pipeline(gpu,cpu):
+    return f"2:{int(gpu)}:{cpu!r}"
+
+
 def book_path(data):
     book = integer(data.get("id"), 1)
     signature = string(data.get("signature"), 200, True)
@@ -515,7 +519,7 @@ def pdf_page(path, signature, number, image, *, book=None):
         return pdf_image(path,number)
     cpu = reader_ocr.tesseract_config()
     gpu = readers.gpu_ocr_available()
-    pipeline = f"2:{int(gpu)}:{cpu!r}"
+    pipeline = recovery_pipeline(gpu,cpu)
     with engine.database() as con:
         recovered = con.execute(
             "SELECT pipeline,text,method,confidence,partial FROM reader_recovery WHERE signature=? AND page=?",
