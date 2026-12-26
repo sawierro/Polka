@@ -102,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(n))
             if self.path=='/job':
                 return self.send_data(jobs.control(d['operation'],d['action']))
-            if self.path in ('/answer','/synthesis','/explain','/tutor','/write','/tutor-query') or (
+            if self.path in ('/answer','/synthesis','/explain','/tutor','/write','/exam','/tutor-query') or (
                     self.path=='/cloud' and d.get('action')=='run'):
                 key=d.get('operation') or gateway.current.get().id
                 with jobs.claim(key,self.path,d) as job:
@@ -137,6 +137,9 @@ class Handler(BaseHTTPRequestHandler):
             action = {'/explain': selection_tools.explain, '/obsidian-config': selection_tools.vault_config,
                       '/obsidian-preview': selection_tools.preview, '/obsidian-save': selection_tools.save}
             result = action[self.path](d)
+        elif self.path=='/exam' and d.get('action') in ('quiz','grade'):
+            import exam
+            result=exam.run(d)
         elif self.path=='/write':
             import study
             result={'text':study.write(d)}

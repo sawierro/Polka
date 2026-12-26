@@ -28,12 +28,20 @@ for(const text of ['OK, ошибка','OK','RETRY\n','Отказ','OK\nRETRY']){
  assert.equal(card.due,123);
  assert.equal(card.level,2);
 }
-assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),true);
+assert.equal(sandbox.recordGrade(card,'A',{verdict:'correct'},'a',100),true);
 assert.equal(card.due,100+7*86400000);
-assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),false);
+assert.equal(sandbox.recordGrade(card,'A',{verdict:'correct'},'a',100),false);
 assert.equal(card.attempts.length,1);
 vm.runInNewContext(source.slice(source.indexOf('function translationUnits'),source.indexOf('function aligned(')),sandbox);
 const table='  Text\n| A | 5 |\n| B | 10 |\n';
 const segments=sandbox.translationUnits(table);
 assert.equal(segments.map(s=>s.separator+s.original).join(''),table);
 assert.ok(segments.every(s=>table.slice(s.start,s.end)===s.original));
+for(const verdict of ['partial','insufficient_evidence','ungradable','incorrect']){
+ const c={level:5,due:123,response:'a',attempts:[]};
+ sandbox.recordGrade(c,'a',{verdict},'one',100);
+ assert.equal(c.due,verdict==='incorrect'?600100:123);
+ sandbox.reviewGrade(c,c.attempts[0],'correct','proof');
+ assert.equal(c.level,5);
+ assert.equal(c.attempts.length,1);
+}

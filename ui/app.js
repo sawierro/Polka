@@ -6,7 +6,7 @@ let state={books:[],notes:[],status:{},vectors:0,total:0},models={models:[]},sel
 function make(tag,txt='',cls=''){let el=document.createElement(tag);el.className=cls;el.textContent=txt;return el}
 function hint(text=''){$('hint').textContent=text;$('hint').hidden=!text}
 async function call(url,data={},file=null){
- if(['answer','synthesis','tutor','write','tutor-query','explain'].includes(url)||(url==='cloud'&&data.action==='run')){
+ if(['answer','synthesis','tutor','write','exam','tutor-query','explain'].includes(url)||(url==='cloud'&&data.action==='run')){
   data={...data,operation:data.operation||crypto.randomUUID()};
  }
  const headers={'X-Shelf':key,'Content-Type':'application/json'};
@@ -1229,16 +1229,30 @@ function editorPage(sheet){
    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }));
 }
-function recordGrade(card,answer,feedback,id,now){
- if(typeof feedback!=='string'||card.response!==answer||card.attempts.some(a=>a.id===id))return false;
- const [mark,...lines]=feedback.split(/\r?\n/);
- if(!['OK','RETRY'].includes(mark)||!lines.join('').trim()||lines.some(s=>/^(OK|RETRY)\b/.test(s)))return false;
- const ok=mark==='OK';
- card.attempts.push({id,answer,feedback,ok,date:now});
- card.response='';
- card.level=ok?Math.min(card.level+1,5):0;
- card.due=now+[600000,86400000,259200000,604800000,1209600000,2592000000][card.level];
+function recordGrade(card,answer,grade,id,now){
+ if(!grade||!['correct','partial','incorrect','insufficient_evidence','ungradable'].includes(grade.verdict)||
+  card.response!==answer||card.attempts.some(a=>a.id===id))return false;
+ const a={...grade,id,answer,date:now,before:{level:card.level,due:card.due},reviews:[],policy:1};
+ card.attempts.push(a);
+ applyVerdict(card,a);
+ if(['correct','incorrect'].includes(a.verdict))card.response='';
  return true;
+}
+function applyVerdict(card,a){
+ a.ok=a.verdict==='correct';
+ if(!a.ok&&a.verdict!=='incorrect')return;
+ card.level=a.ok?Math.min(card.level+1,5):0;
+ card.due=a.date+[600000,86400000,259200000,604800000,1209600000,2592000000][card.level];
+}
+function reviewGrade(card,a,verdict,reason){
+ if(!reason?.trim()||!['correct','partial','incorrect','ungradable'].includes(verdict))return;
+ a.reviews.push({previous:a.verdict,verdict,reason,date:Date.now()});
+ a.verdict=verdict;
+ Object.assign(card,a.before);
+ for(const later of card.attempts.slice(card.attempts.indexOf(a))){
+  later.before={level:card.level,due:card.due};
+  applyVerdict(card,later);
+ }
 }
 function examPage(sheet){
  const topics=field('topics','Темы по одной на строку. Можно указать названия глав.',desk,3);
@@ -1246,26 +1260,46 @@ function examPage(sheet){
  const plan=make('div');
  const cards=desk.cards.filter(c=>picked().some(b=>b.id===c.source.book));
  const due=cards.filter(c=>c.due<=Date.now());
- sheet.append(topics,button('Создать диагностику',async()=>{
-  const job=beginRun(desk,'topics',()=>picked().map(b=>b.signature));
+ const sessionKey=()=>JSON.stringify([topics.value,picked().map(b=>[b.id,b.signature]),$('semantic').checked]);
+ const renderSteps=()=>status.textContent=(desk.diagnostic?.steps||[]).map((s,i)=>(i+1)+'. '+s.topic+' — '+s.status).join(' · ');
+ renderSteps();
+ sheet.append(topics,button('Создать или продолжить диагностику',async()=>{
+  const job=beginRun(desk,'topics',sessionKey);
   const lines=topics.value.split('\n').map(s=>s.trim()).filter(Boolean);
   if(!lines.length||!picked().length)throw Error('Введите темы и выберите книги');
-  for(const topic of lines){
-   if(job.state()!=='current')return;
-   status.textContent='Готовлю вопрос · '+topic;
-   const r=await call('search',{q:topic,ids:picked().map(b=>b.id),scoped:true,semantic:$('semantic').checked});
-   const source=r.items[0];
-   if(!source){status.textContent='Нет материалов · '+topic;continue}
-   const question=(await call('write',{action:'quiz',text:topic+'\n'+source.body})).text;
-   if(job.state()!=='current')return;
-   desk.cards.push({source,topic,question,due:0,level:0,attempts:[]});
+  if(desk.diagnostic?.key!==sessionKey()){
+   desk.diagnostic={id:crypto.randomUUID(),key:sessionKey(),steps:lines.map(topic=>({topic,id:crypto.randomUUID(),status:'Ожидает'}))};
    saveDesk();
+  }
+  for(const step of desk.diagnostic.steps){
+   if(job.state()!=='current')return;
+   if(desk.cards.some(c=>c.entryId===step.id))continue;
+   const topic=step.topic;
+   try{
+    if(!step.source){
+     const r=await call('search',{q:topic,ids:picked().map(b=>b.id),scoped:true,semantic:$('semantic').checked});
+     if(job.state()!=='current')return;
+     if(!r.items.length){step.status='Нет материалов';saveDesk();renderSteps();continue}
+     step.source=r.items[0];
+     saveDesk();
+    }
+    const source=step.source;
+    const quiz=await call('exam',{operation:step.id,action:'quiz',source,topic});
+    if(job.state()!=='current')return;
+    desk.cards.push({entryId:step.id,source,topic,quiz,question:quiz.question,due:0,level:0,attempts:[]});
+    step.status='Готово';
+   }catch(error){
+    if(job.state()!=='current')return;
+    step.status='Ошибка · '+error.message;
+   }
+   saveDesk();
+   renderSteps();
   }
   showPage(page);
  }),status,make('h4','План занятий · к повторению '+due.length+' из '+cards.length),plan);
  const ordered=[...cards].sort((a,b)=>a.level-b.level||a.due-b.due);
  for(const c of ordered){
-  const failed=c.attempts.filter(a=>!a.ok).length;
+  const failed=c.attempts.filter(a=>a.verdict?a.verdict==='incorrect':!a.ok).length;
   const next=c.due<=Date.now()?'сегодня':new Date(c.due).toLocaleDateString('ru');
   plan.append(make('p',c.topic+' · ошибок '+failed+' · '+next),
    button('Прочитать раздел · '+c.source.loc,()=>{
@@ -1281,22 +1315,35 @@ function examPage(sheet){
    if(!response.value.trim())return;
    const job=beginRun(c,'response',()=>[c.question,c.source,c.attempts]);
    const answer=response.value;
-   const text=JSON.stringify({question:c.question,excerpt:c.source.body,answer});
-   let feedback;
-   try{feedback=(await call('write',{action:'grade',text})).text}
+   if(!c.quiz)throw Error('У старого вопроса нет критериев. Создайте новую диагностику.');
+   let grade;
+   try{grade=await call('exam',{operation:job.id,action:'grade',quiz:c.quiz,source:c.source,answer})}
    catch(e){throw Error('Не оценено. '+e.message)}
    if(job.state()==='obsolete'||!response.isConnected)return;
-   if(job.state()!=='current'||!recordGrade(c,answer,feedback,job.id,Date.now())){
+   if(job.state()!=='current'||!recordGrade(c,answer,grade,job.id,Date.now())){
     task.append(make('p','Не оценено. Расписание сохранено без изменений. Ответ для проверки — '+answer));
     return;
    }
    saveDesk();
    showPage(page);
-   $('sheet').append(make('p',feedback),make('strong','Повторение · '+new Date(c.due).toLocaleString('ru')));
+   $('sheet').append(make('p',grade.feedback),make('strong',['correct','incorrect'].includes(grade.verdict)?
+    'Повторение · '+new Date(c.due).toLocaleString('ru'):'Расписание не изменено'));
   }));
   const history=make('details');
   history.append(make('summary','Попытки · '+c.attempts.length));
-  for(const a of c.attempts)history.append(make('p',a.answer+'\n'+a.feedback));
+  for(const a of c.attempts){
+   history.append(make('p',a.answer+'\n'+a.feedback));
+   if(!a.reviews)continue;
+   history.append(make('p',c.quiz.criteria.join(' · ')),make('blockquote',c.quiz.quote),
+    make('p',a.verdict+' · '+a.reviews.map(r=>r.reason).join(' · ')),
+    button('Оспорить оценку',()=>{
+     const verdict=prompt('Новая оценка — correct, partial, incorrect или ungradable');
+     if(!verdict)return;
+     reviewGrade(c,a,verdict,prompt('Почему меняется оценка?'));
+     saveDesk();
+     showPage(page);
+    }));
+  }
   task.append(history);
  }
  if(due.length)exercise(due[0]);
