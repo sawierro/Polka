@@ -13,7 +13,7 @@ PROTECTED = re.compile(
     r"```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|"
     r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|"
     r"\b(?:P|Pr|Var|Cov|E)\([^()\n]+\)|"
-    r"(?<!\w)(?:SD|SE|[A-Za-zα-ωΑ-Ω][₀-₉0-9_]*)[ \t]*[=<>≤≥≠≈][ \t]*"
+    r"(?<!\w)(?:SD|SE|[A-Za-zα-ωΑ-Ω][₀-₉0-9_]*)[ \t]*[:=<>≤≥≠≈][ \t]*"
     + NUMBER + r"|\[\d+(?:[–,-]\d+)*\]|https?://[^\s<>\]\)]+"
 )
 
@@ -111,8 +111,18 @@ def check_values(source, translated):
     def values(text):
         return Counter(number(token) for token in re.findall(NUMBER, text))
 
+    units={'mg':'мг','kg':'кг','ml':'мл','cm':'см','mm':'мм','g':'г','min':'мин','km':'км'}
+    def measured(text):
+        pattern='('+NUMBER+r')\s*('+'|'.join([*units,*units.values()])+r')\b'
+        return Counter((number(n),units.get(u,u)) for n,u in re.findall(pattern,text.lower()))
+
     original, output = values(source), values(translated)
     warnings = []
+    if measured(source)!=measured(translated):
+        warnings.append("Изменились единицы измерения.")
+    negative=r"\b(?:not|never|without|не|нет|без|никогда)\b"
+    if bool(re.search(negative,source,re.I))!=bool(re.search(negative,translated,re.I)):
+        warnings.append("Проверьте отрицание.")
     missing = list((original-output).elements())
     extra = list((output-original).elements())
     if missing:
@@ -128,7 +138,7 @@ def check_values(source, translated):
             value = match[0]
             if value.startswith(("http://", "https://")):
                 value = value.rstrip(".,;:!?")
-            elif re.match(r"[\w]+[ \t]*[=<>≤≥≠≈]", value):
+            elif re.match(r"[\w]+[ \t]*[:=<>≤≥≠≈]", value):
                 value = re.sub(NUMBER, lambda m: number(m[0]), value)
                 value = re.sub(r"[ \t]+", "", value)
             tokens.append(value)

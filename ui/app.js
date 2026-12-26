@@ -686,16 +686,21 @@ $('translate').onclick=()=>{
 function translationUnits(text){
  const units=[];
  const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
- let separator='';
+ let separator='',cursor=0;
  function add(original,verbatim=false){
   separator+=original.match(/^\s*/)[0];
   const value=original.trim();
   if(!value)return;
-  units.push({original:value,separator,verbatim});
+  const start=cursor+separator.length,end=start+value.length;
+  units.push({id:start+'-'+end,start,end,original:value,separator,verbatim});
+  cursor=end;
   separator=original.match(/\s*$/)[0];
  }
  function addProse(value){
-  for(const entry of segmenter.segment(value))add(entry.segment);
+  for(const piece of value.split(/([|\t])/)){
+   if(piece==='|'||piece==='\t')add(piece,true);
+   else for(const entry of segmenter.segment(piece))add(entry.segment,!/[a-zа-яё]/i.test(entry.segment));
+  }
  }
  const blocks=/```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]/g;
  let offset=0;
@@ -705,6 +710,7 @@ function translationUnits(text){
   offset=match.index+match[0].length;
  }
  addProse(text.slice(offset));
+ if(separator)units.push({id:'end',start:text.length,end:text.length,original:'',verbatim:true,separator});
  return units;
 }
 function aligned(target,translated,original,after=' '){
@@ -959,7 +965,11 @@ function quotesPage(sheet){
     const version=()=>call('topics').then(data=>data.glossary_version);
     const settings={translationCache:new Map(),profile:$('profile').value,topic:$('topic').value,glossaryVersion:await version()};
     const progress=make('small'),pairs=[];
-    for(const unit of translationUnits(x.original))pairs.push(await translatedUnit(unit,settings,progress));
+    for(const unit of translationUnits(x.original)){
+     if(run.state()==='obsolete')return;
+     try{pairs.push(await translatedUnit(unit,settings,progress))}
+     catch(error){pairs.push({...unit,translation:unit.original,unchanged:true,warning:error.message})}
+    }
     const glossary=await version();
     if(run.state()==='obsolete')return;
     const proposal={run:run.id,text:translationText(pairs),pairs,settings:{...settings,translationCache:undefined}};

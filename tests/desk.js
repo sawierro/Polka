@@ -32,3 +32,8 @@ assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),true);
 assert.equal(card.due,100+7*86400000);
 assert.equal(sandbox.recordGrade(card,'A','OK\nВерно','a',100),false);
 assert.equal(card.attempts.length,1);
+vm.runInNewContext(source.slice(source.indexOf('function translationUnits'),source.indexOf('function aligned(')),sandbox);
+const table='  Text\n| A | 5 |\n| B | 10 |\n';
+const segments=sandbox.translationUnits(table);
+assert.equal(segments.map(s=>s.separator+s.original).join(''),table);
+assert.ok(segments.every(s=>table.slice(s.start,s.end)===s.original));

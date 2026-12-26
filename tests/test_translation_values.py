@@ -28,3 +28,20 @@ class TranslationValuesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SegmentTests(unittest.TestCase):
+    def test_connections(self):
+        for sep in ('=',':'):
+            self.assertTrue(offline.check_values(f'A{sep}5, B{sep}10',f'A{sep}10, B{sep}5'))
+        self.assertTrue(offline.check_values('Do not increase 5 mg','Увеличьте 5 мг'))
+        self.assertTrue(offline.check_values('5 mg','5 кг'))
+
+    def test_batched_protected_translation(self):
+        import study,json
+        def adapter(messages,**kwargs):
+            parts=json.loads(messages[-1]['content'])['segments']
+            return json.dumps({'segments':[dict(id=p['id'],text='word') for p in parts]})
+        with patch.object(study,'generate',side_effect=adapter) as generate:
+            output=study.translate('слово 810001 '+' '.join(f'слово {i}' for i in range(30)),'English','')
+            self.assertIn('810001',output)
+            self.assertLessEqual(generate.call_count,3)
