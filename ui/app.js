@@ -535,7 +535,8 @@ $('digest').onclick=async()=>{
  busy=true;buttons();
  $('digestInfo').textContent=detail==='full'?'Собираю главу из источников…':'Выделяю главные тезисы…';
  try{
-  const data=await call('synthesis',{result:{question:r.question,items:r.items},detail,strong});
+  const data=await cloudRun('synthesis',{result:{question:r.question,items:r.items},detail,strong});
+  if(!data){showDigest(r);return}
   if(r.saved){
    delete r.saved;
    $('pin').textContent='Сохранить копию';
@@ -561,9 +562,8 @@ $('search').onsubmit=async ev=>{
    $('summary').hidden=false;$('answer').textContent='Модель читает фрагменты…';
    try{
     const strong=$('strongModel').checked;
-    const data=await call('answer',{result:r,strong});
-    r.answer=data.answer;
-    r.answerModel=data.model;
+    const data=await cloudRun('answer',{result:r,strong});
+    if(data){r.answer=data.answer;r.answerModel=data.model}
    }
    catch(e){r.warning=(r.warning+' '+e.message).trim()}
    if(result===r)display(r)
@@ -939,7 +939,8 @@ function tutorPage(sheet){
   sheet.inert=true;
   status.textContent='Подбираю материалы и готовлю ответ…';
   try{
-   const translated=english.checked&&/[а-яё]/i.test(question)?
+   const provider=await cloudProvider('tutor');
+   const translated=provider==='local'&&english.checked&&/[а-яё]/i.test(question)?
     (await call('tutor-query',{question,glossary:session.glossary})).text:question;
    const items=[];
    const ids=picked().map(b=>b.id);
@@ -951,9 +952,10 @@ function tutorPage(sheet){
     }
    }
    const sources=items.slice(0,2);
-   const answer=await call('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
-    glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body)});
-   session.turns.push({...answer,question,sources,model:model.value});
+   const answer=await cloudRun('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
+    glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body),items:sources},provider);
+   if(!answer){status.textContent='';return}
+   session.turns.push({...answer,question,sources,model:answer.model||model.value});
    session.question='';
    saveDesk();
    showPage(page);
@@ -1247,12 +1249,13 @@ async function openSelectionAction(obsidian){
  $('notePreview').hidden=$('explanation').hidden=true;
  $('explanation').textContent='';
  $('writeObsidian').disabled=false;
- status.textContent=obsidian?'Готовлю предпросмотр…':'Локальная модель объясняет фрагмент…';
+ status.textContent=obsidian?'Готовлю предпросмотр…':'Готовлю объяснение…';
  selectionDialog.showModal();
  try{
   if(!obsidian){
-   const response=await call('explain',action);
+   const response=await cloudRun('explain',action);
    if(!current())return;
+   if(!response){selectionDialog.close();return}
    status.textContent=[response.model,response.context_expanded?'Контекст расширен':'',response.warning]
     .filter(Boolean).join(' · ');
    $('explanation').textContent=response.text;

@@ -17,7 +17,7 @@ def start():
     log = engine.STATE/"ollama.log"
     with log.open("ab") as out:
         proc = subprocess.Popen([str(base/"ollama/ollama.exe"),"serve"],env=env,
-                                stdout=out,stderr=out,creationflags=subprocess.CREATE_NO_WINDOW)
+                                stdout=out,stderr=out,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     for _ in range(60):
         try:
             engine.ollama("tags",timeout=1)

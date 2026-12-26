@@ -29,7 +29,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host')!=self.server.host:return self.denied()
         addr=urlsplit(self.path)
-        paths={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/reader.js':('reader.js','text/javascript'),'/style.css':('style.css','text/css')}
+        paths={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/reader.js':('reader.js','text/javascript'),'/cloud.js':('cloud.js','text/javascript'),'/style.css':('style.css','text/css')}
         if addr.path=='/favicon.ico':
             self.send_response(204)
             self.end_headers()
@@ -92,9 +92,13 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     if tmp:tmp.unlink(missing_ok=True)
                 return self.send_data({'ok':True,'path':path.name})
-            if not 0<n<2<<20:raise ValueError('Некорректный размер запроса')
+            limit=12<<20 if self.path=='/cloud' else 2<<20
+            if not 0<n<limit:raise ValueError('Некорректный размер запроса')
             d=json.loads(self.rfile.read(n))
-            if self.path=='/tutor-query':
+            if self.path=='/cloud':
+                import cloud_cli
+                result=cloud_cli.handle(self.server.cloud_drafts,d)
+            elif self.path=='/tutor-query':
                 import study
                 result={'text':study.translate(d['question'],'English',d.get('glossary',''))}
             elif self.path in ('/explain', '/obsidian-config', '/obsidian-preview', '/obsidian-save'):
@@ -202,10 +206,12 @@ class LibraryServer(ThreadingHTTPServer):
         super().server_close()
 
 def server():
+    import cloud_cli
     e.init()
     http=LibraryServer(('127.0.0.1',0),Handler)
     http.host='127.0.0.1:'+str(http.server_port)
     http.key=secrets.token_urlsafe(32);http.tickets={}
+    http.cloud_drafts=cloud_cli.Drafts()
     return http
 
 def main():
@@ -223,7 +229,10 @@ def main():
         if a.embed:e.embed()
         print(e.status['message']);return
     import local_server
-    local_server.start()
+    try:
+        local_server.start()
+    except (OSError,ValueError,RuntimeError) as error:
+        print(f"Локальный Ollama недоступен: {error}. Поиск и облачные CLI доступны.",flush=True)
     with server() as http:
         url='http://'+http.host+'/#'+http.key
         print('Local Shelf  |  '+url,flush=True)
