@@ -1,0 +1,983 @@
+'use strict';
+const $=id=>document.getElementById(id);
+let key=location.hash.slice(1)||sessionStorage.getItem('shelf')||'';
+if(location.hash){sessionStorage.setItem('shelf',key);history.replaceState(null,'','/')}
+let state={books:[],notes:[],status:{},vectors:0,total:0},models={models:[]},selected=null,result=null,busy=false,importing=false,cancelled=false;
+function make(tag,txt='',cls=''){let el=document.createElement(tag);el.className=cls;el.textContent=txt;return el}
+function hint(text=''){$('hint').textContent=text;$('hint').hidden=!text}
+async function call(url,data={},file=null){
+ const headers={'X-Shelf':key,'Content-Type':'application/json'};
+ if(file){headers['X-Name']=encodeURIComponent(file.name);headers['Content-Type']='application/octet-stream'}
+ const r=await fetch('/'+url,{method:'POST',headers,body:file||JSON.stringify(data),cache:'no-store'});
+ const out=await r.json();if(!r.ok)throw Error(out.error||'Ошибка сервера');return out;
+}
+const fail=e=>hint(e.message);
+function toggle(on){document.body.classList.toggle('show',on)}
+$('open').onclick=()=>toggle(true);$('close').onclick=$('shade').onclick=()=>toggle(false);
+const enabled=()=>state.books.filter(b=>b.n);
+function picked(){return enabled().filter(b=>selected===null||selected.has(b.id))}
+
+let folders=[], active='', editing=false, ready=false;
+const current=()=>folders.find(f=>f.id===active);
+function members(id){
+ const folder=folders.find(f=>f.id===id);
+ return folder ? folder.files.concat(folders.filter(f=>f.parent===id).flatMap(f=>members(f.id))) : [];
+}
+function resolveFiles(files){
+ return files.map(file=>typeof file==='string' ? state.books.find(b=>b.path===file)?.id??file : file);
+}
+function projectIds(){
+ const paths=new Set(resolveFiles(members(active)));
+ return new Set(enabled().filter(b=>paths.has(b.id)).map(b=>b.id));
+}
+function openFolder(id){
+ if(busy||importing)return;
+ active=id;
+ editing=false;
+ if(ready)persist();
+ setScope(id?projectIds():null,true);
+}
+let saves=Promise.resolve();
+function persist(){
+ const data=structuredClone({folders,active});
+ saves=saves.then(()=>call('projects',data)).catch(e=>alert('Проекты не сохранены. '+e.message));
+}
+function createFolder(parent,files=[]){
+ const name=prompt(parent?'Название подпапки':'Название проекта')?.trim();
+ if(!name)return;
+ if(folders.some(f=>f.parent===parent&&f.name===name))return alert('Такое название уже есть');
+ const id=crypto.randomUUID();
+ folders.push({id,parent,name,files});
+ openFolder(id);
+}
+$('createProject').onclick=()=>createFolder('');
+$('saveProject').onclick=()=>createFolder('',picked().map(b=>b.id));
+function renderTree(){
+ const tree=$('tree'),actions=$('actions');
+ tree.replaceChildren();
+ actions.replaceChildren();
+ function action(container,title,handler){
+  const button=make('button',title);
+  button.onclick=handler;
+  container.append(button);
+  return button;
+ }
+ function branch(parent,prefix){
+  for(const f of folders.filter(x=>x.parent===parent)){
+   const button=action(tree,prefix+f.name+' · '+new Set(members(f.id)).size,()=>openFolder(f.id));
+   button.style.cssText='display:block;width:100%;text-align:left;overflow-wrap:anywhere';
+   if(active===f.id)button.style.fontWeight='bold';
+   branch(f.id,prefix+'　↳ ');
+  }
+ }
+ action(tree,'Вся библиотека',()=>openFolder(''));
+ branch('','');
+ const folder=current();
+ if(!folder)return;
+ if(editing){
+  actions.append(make('p','Отметьте книги библиотеки для этой папки'));
+  action(actions,'Сохранить состав',()=>{
+   folder.files=picked().map(b=>b.id);
+   openFolder(active);
+  });
+  action(actions,'Отмена',()=>openFolder(active));
+ }else{
+  action(actions,'＋ Подпапка',()=>createFolder(active));
+  action(actions,'Выбрать из библиотеки',()=>{
+   editing=true;
+   $('filter').value='';
+   setScope(new Set(enabled().filter(b=>resolveFiles(folder.files).includes(b.id)).map(b=>b.id)),true);
+  });
+  action(actions,'Удалить папку',()=>{
+   if(!confirm('Удалить «'+folder.name+'» со всеми подпапками? Книги останутся в библиотеке.'))return;
+   const remove=new Set([active]);
+   for(const f of folders)if(remove.has(f.parent))remove.add(f.id);
+   folders=folders.filter(f=>!remove.has(f.id));
+   openFolder(folder.parent);
+  });
+ }
+}
+call('projects').then(data=>{
+ folders=data.folders;
+ ready=true;
+ openFolder(data.active||'');
+}).catch(fail);
+function setScope(paths,opening=false){
+ if(busy)return;
+ if(!opening&&!editing&&active&&paths!==null&&[...paths].every(id=>projectIds().has(id))){
+  opening=true;
+ }
+ if(!opening&&!editing&&active){
+  active='';
+  persist();
+ }
+ selected=paths;
+ if(ready)loadDesk().catch(fail);
+ // Keep the question but never present an older answer as belonging to a new selection.
+ if(result){
+  result=null;
+  $('results').hidden=true;
+  $('new').hidden=true;
+  hint();
+ }
+ renderBooks();
+ buttons();
+}
+function selectBooks(books,yes){
+ const paths=new Set(picked().map(b=>b.id));
+ for(const b of books){
+  if(yes)paths.add(b.id);
+  else paths.delete(b.id);
+ }
+ setScope(paths);
+}
+function renderScope(){
+ const books=picked(),scope=$('scope');
+ scope.replaceChildren();
+ if(current()){
+  let names=[];
+  for(let f=current();f;f=folders.find(x=>x.id===f.parent))names.unshift(f.name);
+  scope.append(make('strong',names.join(' → ')));
+ }
+ if(selected===null){
+  scope.textContent='Вся библиотека · '+books.length;
+  return;
+ }
+ scope.append(make('strong',books.length?'Поиск в файлах: '+books.length:'Выберите файлы для поиска'));
+ for(const b of books){
+  const chip=make('button',b.path.split('/').at(-1)+' ×','chosen');
+  chip.type='button';
+  chip.title=b.path;
+  chip.setAttribute('aria-label','Исключить '+b.path);
+  chip.onclick=()=>selectBooks([b],false);
+  scope.append(chip);
+ }
+ const reset=make('button','Все файлы','resetScope');
+ reset.type='button';
+ reset.onclick=()=>setScope(null);
+ scope.append(reset);
+}
+function renderBooks(){
+ const list=$('bookList'),offset=list.scrollTop,groups=new Map();
+ renderTree();
+ list.replaceChildren();
+ const filter=$('filter').value.toLowerCase().trim();
+ const visible=active&&!editing?projectIds():null;
+ for(const b of state.books){
+  if(visible&&!visible.has(b.id))continue;
+  if(!b.path.toLowerCase().includes(filter))continue;
+  const dir=b.path.includes('/')?b.path.split('/').slice(0,-1).join('/'):'Без папки';
+  if(!groups.has(dir))groups.set(dir,[]);groups.get(dir).push(b)
+ }
+ const checked=b=>!!b.n&&(selected===null||selected.has(b.id));
+ for(const [dir,books] of groups){
+  let group=make('label','','group'),box=make('input'),valid=books.filter(b=>b.n);
+  box.type='checkbox';box.disabled=!valid.length;
+  box.checked=!!valid.length&&valid.every(checked);box.indeterminate=!box.checked&&valid.some(checked);
+  box.onchange=()=>selectBooks(valid,box.checked);
+  group.append(box,make('span',dir));list.append(group);
+  for(const b of books){
+   let row=make('div','','bookRow'),label=make('label','','book'),tick=make('input'),name=make('span',b.path.split('/').at(-1));
+   tick.type='checkbox';tick.disabled=!b.n;tick.checked=checked(b);tick.onchange=()=>selectBooks([b],tick.checked);
+   let status=b.error||b.n+' фрагм.'+(b.ocr?' · OCR '+b.ocr:'')+(b.thin?' · мало текста на '+b.thin+' стр.':'');
+   name.append(make('small',status,b.error||b.thin?'fail':''));label.append(tick,name);
+   row.append(label);
+   if(b.n){
+    const only=make('button','Только','only');
+    only.type='button';
+    only.title='Искать только в '+b.path;
+    only.setAttribute('aria-label',only.title);
+    only.onclick=()=>setScope(new Set([b.id]));
+    row.append(only);
+   }
+   list.append(row)
+  }
+ }
+ if(!groups.size)list.append(make('p',filter?'Ничего не найдено':'Добавь книги или обнови индекс.'))
+ list.scrollTop=offset;
+ $('number').textContent=enabled().length;renderScope();
+}
+$('filter').oninput=renderBooks;
+$('all').onclick=()=>setScope(null);
+$('clear').onclick=()=>setScope(new Set());
+function tab(notes){
+ $('books').hidden=notes;$('notelist').hidden=!notes;
+ $('notes').classList.toggle('active',notes);$('library').classList.toggle('active',!notes)
+}
+$('library').onclick=()=>tab(false);$('notes').onclick=()=>tab(true);
+function renderNotes(){
+ let list=$('notelist');list.replaceChildren();$('nnotes').textContent=state.notes.length;
+ if(!state.notes.length)list.append(make('p','Сохрани результат поиска, чтобы вернуться к нему позже.'));
+ for(const n of state.notes){
+  const button=make('button',n.question,'note');button.append(make('small',new Date(n.stamp*1000).toLocaleString('ru-RU')));
+  button.onclick=async()=>{if(busy)return;try{let r=await call('note',{id:n.id});r.saved=n.id;$('query').value=r.question;display(r);toggle(false)}catch(e){fail(e)}};
+  list.append(button)
+ }
+}
+function buttons(){
+  if(models.models.includes(models.embed)&&state.vectors&&!$('semantic').dataset.changed)$('semantic').checked=true;
+ const indexing=!!state.status.task||importing;
+ $('projects').inert=busy||importing||!ready;
+ $('compare').disabled=editing||busy||!picked().length;
+ $('add').disabled=editing||busy||indexing;
+ $('go').disabled=editing||busy||!picked().length;
+ $('bookList').inert=$('scope').inert=busy;
+ $('all').disabled=$('clear').disabled=busy;
+ $('index').disabled=$('reload').disabled=busy||indexing;
+ $('embed').disabled=busy||indexing||!state.total||!models.models.includes(models.embed);
+ $('semantic').disabled=!state.vectors||!models.models.includes(models.embed)||busy;
+ $('synth').disabled=busy;
+ $('strongModel').disabled=busy;
+ $('digest').disabled=busy||!result?.items.length;
+ $('detail').disabled=busy;
+ $('pin').disabled=busy||!result;
+ $('ocr').disabled=!state.ocr;
+ $('counts').textContent=state.total+' фрагм. · '+state.vectors+' с векторами';
+ $('embedInfo').textContent=(models.models.includes(models.embed)?'Модель готова. ':'Нужна модель '+(models.embed||'potion-multilingual-128M')+'. ')+state.vectors+' из '+state.total+' фрагментов обработаны.';
+ $('synth').parentNode.title=models.models.includes(models.chat)?'Сводка Qwen':'Выдержки с переводом';
+ $('chatInfo').textContent=models.models.includes(models.chat)?'Модель готова: '+models.chat:'Доступны выдержки с переводом и ссылками на источники.';
+ $('semantic').parentNode.title=$('semantic').disabled?'Настройки поиска → Построить смысловой индекс':'Поиск по смыслу и словам';
+
+}
+function renderProgress(s){
+ const running=!!s.task;
+ const waiting=!running&&s.waiting>0;
+ $('progress').hidden=!running&&!waiting&&!s.recent&&!s.error;
+ $('stop').hidden=!running;
+ $('meter').hidden=!running&&!waiting;
+ $('jobTitle').textContent=running?({auto:'Автоиндексация',embed:'Смысловой индекс',index:'Обновление библиотеки'}[s.task]||'Индексация')
+  :waiting?'Обнаружены файлы':s.error?'Ошибка индексации':'Индексация';
+ $('job').textContent=waiting?'Жду завершения копирования в books…':s.error&&!running?s.error:s.message;
+ $('jobCount').textContent=waiting?'В очереди: '+s.waiting:'';
+ if(running&&s.total){
+  $('meter').max=s.total;
+  $('meter').value=s.count;
+  $('jobCount').textContent=Math.floor(100*s.count/s.total)+' %';
+ }else $('meter').removeAttribute('value');
+}
+let last='',lastNotes='',polling=false;
+async function refresh(){
+ if(polling)return;polling=true;
+ try{
+  const prev=state.status.task;state=await call('state');
+  let s=state.status,k=JSON.stringify(state.books),l=JSON.stringify(state.notes);
+  if(last!==k){
+   last=k;
+   for(const folder of folders){
+    const files=resolveFiles(folder.files);
+    if(files.some((v,i)=>v!==folder.files[i])){
+     folder.files=files;
+     persist();
+    }
+   }
+   if(result&&!result.saved){
+    const books=new Map(state.books.map(b=>[b.id,b]));
+    if(result.items.some(item=>!books.has(item.book)||books.get(item.book).signature!==item.signature)){
+     result=null;
+     $('results').hidden=true;
+     $('new').hidden=true;
+     hint('Источники изменились. Повторите поиск.');
+    }else if(result.items.some(item=>books.get(item.book).path!==item.path)){
+     for(const item of result.items)item.path=books.get(item.book).path;
+     display(result);
+    }
+   }
+   if(active&&!editing)selected=projectIds();
+   else if(selected!==null)selected=new Set(picked().map(b=>b.id));
+   renderBooks();
+  }
+  if(lastNotes!==l){lastNotes=l;renderNotes()}
+  if(!importing){
+   renderProgress(s);
+   if(prev&&!s.task){
+    if(s.error)hint(s.error);
+    else if(prev==='embed')$('semantic').checked=true;
+    else if(!enabled().length)hint('Пока нет доступных книг. Добавь файлы и обнови индекс.')
+   }
+  }
+  $('intro').hidden=!!result||!state.books.some(b=>b.path==='Примеры/Дисперсия.md');
+  buttons()
+ }catch(e){fail(e)}finally{polling=false}
+}
+async function loadModels(){
+ try{
+  models=await call('models');
+  buttons()
+ }catch(e){fail(e)}
+}
+$('semantic').onchange=()=>{$('semantic').dataset.changed='yes'};
+$('setup').onclick=()=>{toggle(false);$('settings').showModal();loadModels()};
+$('x').onclick=()=>$('settings').close();$('refresh').onclick=loadModels;
+async function task(t){
+ $('settings').close();toggle(false);hint();
+ try{await call(t,{ocr:$('ocr').checked});await refresh()}catch(e){fail(e)}
+}
+$('index').onclick=$('reload').onclick=()=>task('index');$('embed').onclick=()=>task('embed');
+$('stop').onclick=async()=>{if(importing)cancelled=true;else try{await call('cancel')}catch(e){fail(e)}};
+$('add').onclick=()=>$('files').click();
+$('files').onchange=async()=>{
+ const files=Array.from($('files').files);$('files').value='';
+ if(!files.length)return;
+ let errors=[],count=0;importing=true;cancelled=false;buttons();toggle(false);hint();
+ $('jobTitle').textContent='Добавление книг';
+ $('jobCount').textContent='';
+ $('stop').hidden=$('meter').hidden=$('progress').hidden=false;
+ $('meter').max=files.length;
+ for(let f of files){
+  if(cancelled)break;$('job').textContent='Копирование · '+f.name;$('meter').value=count;
+  try{const uploaded=await call('import',{},f);
+   if(current()){
+    current().files.push(uploaded.path);
+    persist();
+   }
+   count++}catch(e){errors.push(e.message)}
+ }
+ importing=false;buttons();$('progress').hidden=true;
+ if(count){
+  $('jobTitle').textContent='Автоиндексация';
+  $('progress').hidden=false;
+  $('job').textContent='Проверяю новые файлы в books…';
+  $('meter').removeAttribute('value');
+  $('stop').hidden=true;
+ }
+ if(errors.length)hint(errors.join(' · '))
+};
+const expandedCards=new WeakMap();
+function display(r){
+ if(!expandedCards.has(r))expandedCards.set(r,new Set([0]));
+ const expanded=expandedCards.get(r);
+ result=r;$('intro').hidden=true;$('new').hidden=false;$('results').hidden=false;
+ $('mode').textContent=r.mode+(r.saved?' · заметка':'');$('pin').textContent=r.saved?'Удалить заметку':'Сохранить';
+ $('title').textContent=r.items.length?'Найденные фрагменты':'Нет совпадений';
+ $('tools').hidden=!r.items.length;$('summary').hidden=!r.answer;
+ for(const card of $('sources').children)card.observeBody?.disconnect();
+ $('sources').replaceChildren();$('answer').replaceChildren();hint(r.warning);
+ if(!r.items.length)hint((r.warning||'')+' Попробуй другое слово или расширь подборку книг.');
+ for(const [i,x] of r.items.entries()){
+  const a=make('article','','source');a.id='source'+(i+1);
+  const head=make('div','','head'),ref=make('div');
+  ref.append(make('div',x.path.split('/').at(-1),'ref'),make('div',(x.path.includes('/')?x.path.split('/').slice(0,-1).join('/')+' · ':'')+x.loc,'where'));
+  head.append(make('span',i+1,'num'),ref);
+  const body=make('div','','body'),acts=make('div','','acts');
+  let terms=r.question.toLowerCase().match(/[а-яёa-z0-9]{4,}/gi)||[];
+  const kw=new Set(terms.map(s=>s.slice(0,5)));
+  for(const part of x.body.split(/([а-яёa-z0-9]+)/gi)){
+   if(kw.has(part.toLowerCase().slice(0,5)))body.append(make('mark',part));else body.append(document.createTextNode(part))
+  }
+  body.id='excerpt-'+i;
+  const expand=make('button');
+  expand.type='button';
+  expand.setAttribute('aria-controls',body.id);
+  function reveal(open){
+   body.classList.toggle('fold',!open);
+   expand.textContent=open?'Свернуть':'Показать отрывок';
+   expand.setAttribute('aria-expanded',String(open));
+   if(open)expanded.add(i);else expanded.delete(i);
+  }
+  reveal(expanded.has(i));
+  expand.onclick=()=>reveal(!expanded.has(i));
+  const observer=new ResizeObserver(()=>{
+   const line=parseFloat(getComputedStyle(body).lineHeight);
+   if(body.clientWidth)expand.hidden=body.scrollHeight<=Math.ceil(line*5)+1;
+  });
+  observer.observe(body);
+  a.observeBody=observer;
+  acts.append(expand);
+  if(x.page){
+   let b=make('button','Открыть PDF · '+x.page+' ↗');b.onclick=async()=>{
+    let w=window.open('about:blank','_blank');if(!w)return hint('Разреши открытие вкладок для локального приложения.');
+    w.opener=null;
+    try{let link=await call('link',{id:x.book,signature:x.signature});w.location.replace(link.url+'#page='+x.page)}
+    catch(e){w.close();fail(e)}
+   };acts.append(b)
+  }
+  let copy=make('button','Копировать');copy.onclick=async()=>{try{await navigator.clipboard.writeText(x.body+'\n\n'+x.path+' · '+x.loc);copy.textContent='Скопировано'}catch(e){fail(e)}};
+  const translate=make('button','Перевести отрывок');
+  translate.onclick=()=>{
+   const selection=window.getSelection();
+   const text=body.contains(selection.anchorNode)&&body.contains(selection.focusNode)?selection.toString().trim():'';
+   translateText(text||x.body);
+   $('translation').scrollIntoView({block:'start',behavior:'smooth'});
+  };
+  const quote=make('button','В цитаты');
+  quote.disabled=!desk;
+  quote.onclick=()=>{
+   const range=window.getSelection();
+   const original=body.contains(range.anchorNode)&&body.contains(range.focusNode)?range.toString().trim(): '';
+   desk.quotes.push({...x,original:original||x.body,comment:'',translation:''});
+   saveDesk();
+   showPage('Цитаты');
+   $('desk').scrollIntoView();
+  };
+  acts.append(copy,translate,quote);a.append(head,body,acts);$('sources').append(a);
+ }
+ renderReferences($('answer'),r.answer||'');
+ showDigest(r);
+ buttons()
+}
+function renderReferences(container,value){
+ container.replaceChildren();
+ for(const part of value.split(/(\[\d+\])/)){
+  if(/^\[\d+\]$/.test(part)){
+   let n=Number(part.slice(1,-1)),a=make('button',part);
+   a.onclick=()=>{let card=$('source'+n);if(!card)return;
+    document.querySelectorAll('.hit').forEach(el=>el.classList.remove('hit'));
+    card.classList.add('hit');if(card.querySelector('.fold'))card.querySelector('.acts button').click();
+    card.scrollIntoView({behavior:'smooth',block:'start'})
+   };container.append(a)
+  }else container.append(document.createTextNode(part))
+ }
+}
+function showDigest(r){
+ $('digestResult').hidden=!r.digest;
+ $('digestInfo').textContent=r.items.length+' фрагм.';
+ if(!r.digest)return;
+ $('digestHeading').textContent=r.digest.title;
+ renderReferences($('digestBody'),r.digest.text);
+}
+$('digest').onclick=async()=>{
+ if(!result?.items.length||busy)return;
+ const r=result,detail=$('detail').value,strong=$('strongModel').checked;
+ busy=true;buttons();
+ $('digestInfo').textContent='Читаю все фрагменты · '+(strong?'Qwen 14B':'Qwen 3B')+'…';
+ try{
+  const data=await call('synthesis',{result:{question:r.question,items:r.items},detail,strong});
+  r.digest={title:detail==='full'?'Подробное саммари':'Короткое саммари',text:data.answer};
+  if(result===r)showDigest(r);
+ }catch(e){$('digestInfo').textContent=e.message}
+ finally{busy=false;buttons()}
+};
+$('new').onclick=()=>{if(busy)return;result=null;$('results').hidden=true;$('query').value='';$('new').hidden=true;hint();$('intro').hidden=!state.books.some(b=>b.path==='Примеры/Дисперсия.md');$('query').focus()};
+$('search').onsubmit=async ev=>{
+ ev.preventDefault();if(busy||!picked().length)return;
+ const q=$('query').value.trim();if(!q)return;
+ if(q.length>750)return hint('Для поиска введите вопрос до 750 символов. Большой отрывок можно перевести.');
+ const semantic=$('semantic').checked&&!$('semantic').disabled,synth=$('synth').checked&&!$('synth').disabled;
+ busy=true;buttons();hint('Ищу в выбранных книгах…');$('go').textContent='Ищу…';
+ try{
+  if(editing||!picked().length)throw Error('Выберите источники для поиска');
+  let r=$('each').checked?await byBook(q,semantic):await call('search',{q,ids:selected===null?[]:picked().map(b=>b.id),semantic});
+  rememberSearch(r);
+  display(r);
+  if(synth&&r.items.length){
+   $('summary').hidden=false;$('answer').textContent='Модель читает фрагменты…';
+   try{r.answer=(await call('answer',{result:r,strong:$('strongModel').checked})).answer}
+   catch(e){r.warning=(r.warning+' '+e.message).trim()}
+   if(result===r)display(r)
+  }
+ }catch(e){fail(e)}finally{busy=false;$('go').textContent='Найти ↗';buttons()}
+};
+$('query').onkeydown=ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();$('search').requestSubmit()}};
+for(const b of document.querySelectorAll('.prompt'))b.onclick=()=>{$('query').value=b.textContent;$('search').requestSubmit()};
+$('pin').onclick=async()=>{
+ if(!result||busy)return;
+ try{
+  if(result.saved){if(!confirm('Удалить сохранённую заметку?'))return;await call('delete',{id:result.saved});delete result.saved}
+  else result.saved=(await call('save',{result})).id;
+  $('pin').textContent=result.saved?'Удалить заметку':'Сохранить';
+  await refresh();
+ }catch(e){fail(e)}
+};
+$('export').onclick=()=>{
+ if(!result)return;
+ let content='# '+result.question+'\n\n'+(result.answer||'')+(result.digest?'\n\n## '+result.digest.title+'\n\n'+result.digest.text:'')+'\n\n## Источники\n\n'+result.items.map((x,i)=>'### ['+(i+1)+'] '+x.path+' · '+x.loc+'\n\n'+x.body+'\n').join('\n');
+ let a=make('a');a.href=URL.createObjectURL(new Blob([content],{type:'text/markdown;charset=utf-8'}));a.download='Полка — заметка.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+buttons();refresh();loadModels();setInterval(()=>{if(!document.hidden)refresh()},1400);
+
+call('topics').then(r=>{
+ if(r.chrome&&'Translator' in self)$('profile').value='chrome';
+ for(const name of r.topics)$('topic').add(new Option(name,name));
+}).catch(fail);
+
+const englishRussian={sourceLanguage:'en',targetLanguage:'ru'};
+let browserTranslator;
+async function chromeTranslation(text,body){
+ if(!('Translator' in self))throw Error('Для этого профиля запусти Chrome.cmd или выбери общий перевод.');
+ if(!browserTranslator){
+  const status=await Translator.availability(englishRussian);
+  if(status==='unavailable')throw Error('Chrome не поддерживает перевод EN → RU в этом профиле.');
+  body.textContent='Подготовка языкового пакета Chrome…';
+  let timer;
+  const controller=new AbortController();
+  const watchdog=()=>{
+   clearTimeout(timer);
+   timer=setTimeout(()=>controller.abort(),90000);
+  };
+  watchdog();
+  try{
+   browserTranslator=await Translator.create({...englishRussian,signal:controller.signal,monitor(m){
+    m.addEventListener('downloadprogress',event=>{
+     watchdog();
+     body.textContent='Пакет Chrome · '+Math.round(event.loaded*100)+' %';
+    });
+   }});
+  }catch(error){
+   if(controller.signal.aborted)throw Error('Chrome не загрузил пакет. Проверьте подключение или выберите Argos.');
+   throw error;
+  }finally{clearTimeout(timer)}
+ }
+ return browserTranslator.translate(text);
+}
+function passages(text){
+ const parts=[];
+ let rest=text.trim();
+ while(rest.length>750){
+  const windowText=rest.slice(0,750);
+  const breaks=[...windowText.matchAll(/[.?!]\s+|\n/g)];
+  let cut=breaks.length?breaks.at(-1).index+1:0;
+  if(cut<300)cut=windowText.lastIndexOf(' ');
+  if(cut<1)cut=750;
+  parts.push(rest.slice(0,cut).trim());
+  rest=rest.slice(cut).trim();
+ }
+ if(rest)parts.push(rest);
+ return parts;
+}
+$('translate').onclick=()=>{
+ const selectedText=window.getSelection().toString().trim();
+ const query=$('query');
+ const text=selectedText||query.value.slice(query.selectionStart,query.selectionEnd).trim()||query.value.trim();
+ translateText(text);
+};
+const translationCache=new Map();
+function sentenceParts(text){
+ const parts=[];
+ for(const entry of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)){
+  parts.push(...passages(entry.segment));
+ }
+ return parts;
+}
+function aligned(target,translated,original){
+ const phrase=make('span',translated,'aligned');
+ phrase.tabIndex=0;
+ phrase.setAttribute('aria-label',translated+' · Оригинал: '+original);
+ function show(){
+  const tip=$('originalTip');
+  tip.textContent=original;
+  tip.hidden=false;
+  tip.owner=phrase;
+  const rect=phrase.getBoundingClientRect();
+  tip.style.left=Math.max(8,Math.min(rect.left,innerWidth-tip.offsetWidth-8))+'px';
+  tip.style.top=Math.max(8,rect.top>tip.offsetHeight+12?rect.top-tip.offsetHeight-8:
+    Math.min(rect.bottom+8,innerHeight-tip.offsetHeight-8))+'px';
+ }
+ function hide(){if($('originalTip').owner===phrase)$('originalTip').hidden=true}
+ phrase.onmouseenter=phrase.onfocus=show;
+ phrase.onmouseleave=phrase.onblur=hide;
+ phrase.onclick=()=>{phrase.focus();show()};
+ phrase.onkeydown=e=>{if(e.key==='Escape')hide()};
+ target.append(phrase,document.createTextNode(' '));
+}
+document.addEventListener('scroll',()=>{$('originalTip').hidden=true},true);
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.aligned'))$('originalTip').hidden=true});
+async function translateText(text){
+ if($('translate').disabled)return;
+ if(!text||text.length>5000)return hint('Выделите до 5000 символов в книге или введите текст в поле вопроса.');
+ const parts=sentenceParts(text);
+ const topic=$('topic').value;
+ const out=$('translation');
+ const original=make('details');
+ original.append(make('summary','Оригинал целиком'),make('p',text));
+ out.replaceChildren(original,make('small','Наведите на предложение или коснитесь его, чтобы увидеть оригинал.'));
+ const columns=make('div','','translations');
+ const terms=make('p');
+ out.append(columns,terms);
+ $('translate').disabled=true;
+ async function renderTranslation(profile,label){
+  const panel=make('section'),body=make('p','Перевожу…');
+  panel.append(make('strong',label),body);
+  columns.append(panel);
+  try{
+   const rendered=[];
+   const glossary={};
+   for(const piece of parts){
+    const cacheKey=JSON.stringify([profile,topic,piece]);
+    let r=translationCache.get(cacheKey);
+    if(!r){
+     const translated=profile==='chrome'?await chromeTranslation(piece,body):null;
+     r=translated===null?await call('translate',{text:piece,profile,topic}):
+        await call('check-translation',{text:piece,translated,topic});
+     if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
+     translationCache.set(cacheKey,r);
+    }
+    if(!rendered.length)body.replaceChildren();
+    rendered.push(r.text);
+    aligned(body,r.text,piece);
+    for(const warning of r.warnings)panel.append(make('p',warning,'translationWarning'));
+    Object.assign(glossary,r.terms);
+    terms.textContent=Object.entries(glossary).map(([a,b])=>a+' — '+b).join(' · ');
+   }
+  }catch(e){body.textContent=e.message}
+ }
+ const jobs=[renderTranslation($('profile').value,$('profile').selectedOptions[0].text)];
+ if($( 'compareTranslation' ).checked)jobs.push(renderTranslation('llm','Qwen 2.5 · 3B'));
+ await Promise.allSettled(jobs);
+ $('translate').disabled=false;
+};
+
+let desk,deskKey,deskQueue=Promise.resolve(),page='Цитаты';
+const pages={'Поиски':historyPage,'Цитаты':quotesPage,'Репетитор':tutorPage,'Редактор':editorPage,'Экзамен':examPage};
+async function loadDesk(){
+ const key=active;
+ if(key===deskKey&&desk)return;
+ deskKey=key;
+ desk=null;
+ $('sheet').replaceChildren();
+ $('pages').replaceChildren();
+ await deskQueue;
+ const data=await call('workspace',{folder:key});
+ if(key!==deskKey)return;
+ desk={searches:[],quotes:[],turns:[],entries:{},cards:[],english:true,...data};
+ showPage(page,false);
+}
+function saveDesk(){
+ const payload=structuredClone({folder:deskKey,data:desk});
+ deskQueue=deskQueue.then(()=>call('workspace',payload)).catch(e=>alert('Ошибка сохранения: '+e.message));
+}
+function button(label,fn){
+ const b=make('button',label);
+ b.type='button';
+ b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){alert(e.message)}finally{b.disabled=false}};
+ return b;
+}
+function field(key,placeholder,obj=desk,rows=3){
+ const input=make('textarea');
+ input.rows=rows;
+ input.placeholder=placeholder;
+ input.setAttribute('aria-label',placeholder);
+ input.value=obj[key]||'';
+ input.oninput=()=>{obj[key]=input.value;saveDesk()};
+ return input;
+}
+function showPage(name,open=true){
+ page=name;
+ if(open)$('desk').open=true;
+ $('pages').replaceChildren(...Object.keys(pages).map(n=>{
+  const tab=button(n,()=>showPage(n));
+  if(n===page)tab.setAttribute('aria-current','page');
+  return tab;
+ }));
+ $('sheet').replaceChildren(make('h3',name));
+ pages[name]($('sheet'));
+}
+function quotesPage(sheet){
+ if(!desk.quotes.length)sheet.append(make('p','Выделите текст в результатах поиска и нажмите «В цитаты».'));
+ desk.quotes.forEach((x,i)=>{
+  const card=make('article','','source');
+  card.append(make('strong','['+(i+1)+'] '+x.path+' · '+x.loc),make('blockquote',x.original),
+   field('translation','Перевод',x),field('comment','Комментарий',x),
+   button('Перевести',async()=>{
+    const parts=[];
+    for(const piece of passages(x.original))parts.push((await call('translate',{text:piece,profile:'general'})).text);
+    x.translation=parts.join(' ');
+    saveDesk();
+    showPage(page);
+   }),
+   button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
+  sheet.append(card);
+ });
+}
+async function byBook(q,semantic){
+ const items=[],missing=[];
+ for(const b of picked()){
+  hint('Поиск · '+b.path);
+  const r=await call('search',{q,ids:[b.id],semantic});
+  if(r.items.length)items.push(r.items[0]);
+  else missing.push(b.path);
+ }
+ return {items,question:q,mode:'По каждой книге',warning:missing.length?'Нет совпадений: '+missing.join(', '):'',answer:''};
+}
+$('compare').onclick=async()=>{
+ if(busy||editing||!picked().length)return;
+ const q=$('query').value.trim();
+ if(!q)return hint('Введите тему сравнения');
+ busy=true;
+ buttons();
+ try{
+  const r=await byBook(q,$('semantic').checked);
+  rememberSearch(r);
+  display(r);
+  const table=make('table');
+  for(const [i,x] of r.items.entries()){
+   const row=table.insertRow();
+   row.insertCell().append(button('['+(i+1)+'] '+x.path+' · '+x.loc,()=>$('source'+(i+1)).scrollIntoView()));
+   row.insertCell().textContent=x.body;
+  }
+  $('summary').hidden=false;
+  $('answer').append(table);
+ }catch(e){fail(e)}finally{busy=false;buttons()}
+};
+function choice(key,values){
+ const select=make('select');
+ for(const [value,name] of Object.entries(values))select.add(new Option(name,value));
+ select.value=desk[key]||Object.keys(values)[0];
+ select.onchange=()=>{desk[key]=select.value;saveDesk()};
+ return select;
+}
+function tutorPage(sheet){
+ const model=choice('model',{'tutorrl:7b':'TutorRL 7B · подсказки','qwen3-tutor:4b':'Qwen3 4B Tutor · подсказки','qwen2.5:3b':'Qwen 2.5 3B · общий'});
+ for(const option of model.options){
+  if(!models.tutors?.includes(option.value))option.textContent+=' · недоступна';
+ }
+ if(!desk.model&&models.tutors?.length)model.value=models.tutors.includes('tutorrl:7b')?'tutorrl:7b':models.tutors[0];
+ const english=make('input');
+ english.type='checkbox';
+ english.checked=desk.english;
+ english.onchange=()=>{desk.english=english.checked;saveDesk()};
+ const label=make('label',' Перевод RU ↔ EN');
+ label.prepend(english);
+ const toolbar=make('div','','tutorBar');
+ model.setAttribute('aria-label','Модель репетитора');
+ const dictionary=make('details');
+ dictionary.append(make('summary','Словарь проекта'),field('glossary','Термин и перевод на каждой строке, например power = мощность критерия',desk,3));
+ const reset=button('Новое занятие',()=>{
+  desk.start=desk.turns.length;
+  saveDesk();
+  showPage(page);
+  $('attempt').focus();
+ });
+ toolbar.append(model,label,reset);
+ sheet.append(toolbar,dictionary);
+ const thread=make('div','','thread');
+ const past=make('details');
+ past.append(make('summary','Предыдущие занятия'));
+ for(const [index,t] of desk.turns.entries()){
+  const card=make('article','','turn');
+  const user=make('div','','attempt');
+  user.append(make('small','Вы'),make('p',t.question));
+  const reply=make('div','','reply');
+  const hintBody=make('p');
+  if(t.output&&t.output!==t.text)aligned(hintBody,t.text,t.output);
+  else hintBody.textContent=t.text;
+  reply.append(make('small',t.model),hintBody);
+  if(t.warnings?.length)reply.append(make('p',t.warnings.join(' '),'notice'));
+  const original=make('details');
+  original.append(make('summary','Оригинал'),make('p',t.input+'\n'+t.output));
+  const links=make('div','','references');
+  links.append(original,button('Копировать',async()=>{
+   await navigator.clipboard.writeText(t.text);
+   links.querySelector('button').textContent='Скопировано';
+  }));
+  reply.append(links);
+  const sources=make('details','','referencesList');
+  sources.append(make('summary','Источники · '+t.sources.length));
+  t.sources.forEach((x,i)=>sources.append(button('['+(i+1)+'] '+x.path+' · '+x.loc,()=>{
+   display({items:[x],question:t.question,mode:'Занятие'});
+   $('sources').scrollIntoView();
+  })));
+  if(t.sources.length)reply.append(sources);
+  card.append(user,reply);
+  (index<(desk.start||0)?past:thread).append(card);
+ }
+ if(desk.start)sheet.append(past);
+ sheet.append(thread);
+ if(!thread.childElementCount)thread.append(make('p','Запишите условие и покажите, на каком шаге возник вопрос.','emptyTutor'));
+ const box=field('question','Задача, попытка решения или ответ на подсказку');
+ box.id='attempt';
+ box.maxLength=750;
+ const status=make('p');
+ status.setAttribute('role','status');
+ async function ask(check){
+  if(!box.value.trim()||busy)return;
+  const question=box.value.trim(),session=desk;
+  if(question.length>750)throw Error('Введите до 750 символов');
+  busy=true;
+  buttons();
+  sheet.inert=true;
+  status.textContent='Подбираю материалы и готовлю ответ…';
+  try{
+   const translated=english.checked&&/[а-яё]/i.test(question)?
+    (await call('tutor-query',{question,glossary:session.glossary})).text:question;
+   const items=[];
+   const ids=picked().map(b=>b.id);
+   if(ids.length){
+    for(const q of new Set([question,translated.slice(0,750)])){
+     const hits=await call('search',{q,ids,semantic:$('semantic').checked});
+     const hit=hits.items.find(x=>!items.some(y=>y.id===x.id));
+     if(hit)items.push(hit);
+    }
+   }
+   const sources=items.slice(0,2);
+   const answer=await call('tutor',{question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
+    glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body)});
+   session.turns.push({...answer,question,sources,model:model.value});
+   session.question='';
+   saveDesk();
+   showPage(page);
+  }catch(error){
+   status.textContent=error.message;
+   status.className='notice';
+  }finally{sheet.inert=false;busy=false;buttons();update()}
+ }
+ const send=button('Отправить',()=>ask(false));
+ send.className='sendHint';
+ const check=button('Проверить решение',()=>ask(true));
+ const counter=make('small');
+ function update(){
+  counter.textContent=box.value.length+' / 750';
+  send.disabled=check.disabled=!box.value.trim();
+ }
+ box.addEventListener('input',update);
+ box.onkeydown=e=>{
+  if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+   e.preventDefault();
+   send.click();
+  }
+ };
+ const composer=make('div','','composer');
+ const controls=make('div','','sendRow');
+ controls.append(counter,check,send);
+ composer.append(box,controls,status);
+ sheet.append(composer);
+ update();
+ if(thread.lastElementChild?.matches('article')){
+  thread.scrollTop=thread.scrollHeight;
+ }
+
+}
+function bibliography(style){
+ const used=new Set([...desk.draft.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1])));
+ const books=new Map();
+ for(const n of used){
+  const x=desk.quotes[n-1];
+  if(!x){books.set(n,'['+n+'] Цитата отсутствует');continue}
+  const entry=desk.entries[x.book]||{};
+  const {author='[автор]',title=x.path,year='[год]',publisher='[издательство]',city='[город]'}=entry;
+  const line=style==='APA'?author+' ('+year+'). '+title+'. '+publisher+'.':
+   author+' '+title+'. — '+city+' : '+publisher+', '+year+'.';
+  if(!books.has(x.book))books.set(x.book,{line,refs:[]});
+  books.get(x.book).refs.push('['+n+'] '+x.loc);
+ }
+ return [...books.values()].map(item=>typeof item==='string'?item:item.refs.join(', ')+' — '+item.line).join('\n');
+}
+function editorPage(sheet){
+ const plan=field('plan','План раздела',desk,4);
+ const draft=field('draft','Черновик. Для ссылки вставьте номер цитаты в квадратных скобках.',desk,10);
+ const report=make('p',desk.report||'');
+ const citations=make('div');
+ const metadata=make('details');
+ metadata.append(make('summary','Данные об изданиях'));
+ const seen=new Set();
+ desk.quotes.forEach((x,i)=>{
+  const ref='['+(i+1)+']';
+  const insert=text=>{
+   draft.setRangeText(text,draft.selectionStart,draft.selectionEnd,'end');
+   draft.oninput();
+   draft.focus();
+  };
+  citations.append(button(ref+' '+x.path+' · '+x.loc,()=>insert('«'+x.original+'» '+ref)),button('Ссылка '+ref,()=>insert(ref)));
+  if(seen.has(x.book))return;
+  seen.add(x.book);
+  const entry=desk.entries[x.book]??={};
+  metadata.append(make('h4',x.path));
+  for(const [k,name] of Object.entries({author:'Автор',title:'Название',city:'Город',publisher:'Издательство',year:'Год'})){
+   metadata.append(field(k,name,entry,1));
+  }
+ });
+ async function run(action){
+  const session=desk;
+  const sources=desk.quotes.map((x,i)=>({ref:'['+(i+1)+']',text:x.original,comment:x.comment}))
+   .filter(x=>action!=='verify'||!draft.value.match(/\[\d+\]/)||draft.value.includes(x.ref));
+  if(!sources.length)throw Error('Сохраните цитаты или проверьте номера ссылок');
+  const text=JSON.stringify({plan:plan.value,draft:action==='verify'?draft.value:'',sources});
+  report.textContent='Читаю цитаты…';
+  const output=(await call('write',{action,text})).text;
+  if(session!==desk)return;
+  if(action==='plan'&&!plan.value){plan.value=output;plan.oninput()}
+  else if(action==='draft'&&!draft.value){draft.value=output;draft.oninput()}
+  desk.report=report.textContent=output;
+  saveDesk();
+ }
+ const style=choice('style',{'ГОСТ':'ГОСТ · книги','APA':'APA · книги'});
+ const refs=make('p');
+ sheet.append(citations,plan,button('План из заметок',()=>run('plan')),draft,
+  button('Написать раздел',()=>run('draft')),button('Проверить тезисы',()=>run('verify')),
+  button('Сравнить цитаты',()=>run('compare')),report,metadata,style,
+  button('Список литературы',()=>{refs.textContent=bibliography(style.value)||'Добавьте ссылки в черновик'}),refs,
+  button('Скачать .md',()=>{
+   const a=make('a');
+   a.href=URL.createObjectURL(new Blob([draft.value+'\n\n'+bibliography(style.value)],{type:'text/markdown'}));
+   a.download=(current()?.name||'Полка')+'.md';
+   a.click();
+   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }));
+}
+function examPage(sheet){
+ const topics=field('topics','Темы по одной на строку. Можно указать названия глав.',desk,3);
+ const status=make('p');
+ const plan=make('div');
+ const cards=desk.cards.filter(c=>picked().some(b=>b.id===c.source.book));
+ const due=cards.filter(c=>c.due<=Date.now());
+ sheet.append(topics,button('Создать диагностику',async()=>{
+  const session=desk;
+  const lines=topics.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  if(!lines.length||!picked().length)throw Error('Введите темы и выберите книги');
+  for(const topic of lines){
+   if(session!==desk)return;
+   status.textContent='Готовлю вопрос · '+topic;
+   const r=await call('search',{q:topic,ids:picked().map(b=>b.id),semantic:$('semantic').checked});
+   const source=r.items[0];
+   if(!source){status.textContent='Нет материалов · '+topic;continue}
+   const question=(await call('write',{action:'quiz',text:topic+'\n'+source.body})).text;
+   if(session!==desk)return;
+   desk.cards.push({source,topic,question,due:0,level:0,attempts:[]});
+   saveDesk();
+  }
+  showPage(page);
+ }),status,make('h4','План занятий · к повторению '+due.length+' из '+cards.length),plan);
+ const ordered=[...cards].sort((a,b)=>a.level-b.level||a.due-b.due);
+ for(const c of ordered){
+  const failed=c.attempts.filter(a=>!a.ok).length;
+  const next=c.due<=Date.now()?'сегодня':new Date(c.due).toLocaleDateString('ru');
+  plan.append(make('p',c.topic+' · ошибок '+failed+' · '+next),
+   button('Прочитать раздел · '+c.source.loc,()=>{
+    display({items:[c.source],question:c.topic,mode:'Повторение'});
+    $('sources').scrollIntoView();
+   }),button('Повторить сейчас',()=>exercise(c)));
+ }
+ const task=make('div');
+ sheet.append(task);
+ function exercise(c){
+  const response=field('response','Ваш ответ',c);
+  task.replaceChildren(make('h4',c.question),response,button('Оценить ответ',async()=>{
+   if(!response.value.trim())return;
+   const session=desk;
+   const text=JSON.stringify({question:c.question,excerpt:c.source.body,answer:response.value});
+   const feedback=(await call('write',{action:'grade',text})).text;
+   if(session!==desk)return;
+   const ok=/^OK\b/i.test(feedback.trim());
+   c.attempts.push({answer:response.value,feedback,ok,date:Date.now()});
+   c.response='';
+   c.level=ok?Math.min(c.level+1,5):0;
+   c.due=Date.now()+[600000,86400000,259200000,604800000,1209600000,2592000000][c.level];
+   saveDesk();
+   showPage(page);
+   $('sheet').append(make('p',feedback),make('strong','Повторение · '+new Date(c.due).toLocaleString('ru')));
+  }));
+  const history=make('details');
+  history.append(make('summary','Попытки · '+c.attempts.length));
+  for(const a of c.attempts)history.append(make('p',a.answer+'\n'+a.feedback));
+  task.append(history);
+ }
+ if(due.length)exercise(due[0]);
+}
+function rememberSearch(r){
+ if(!desk)return;
+ desk.searches.unshift({q:r.question,when:Date.now(),ids:picked().map(b=>b.id)});
+ desk.searches=desk.searches.slice(0,100);
+ saveDesk();
+}
+function historyPage(sheet){
+ sheet.append(make('p',current()?.name||'Вся библиотека'));
+ for(const item of desk.searches){
+  sheet.append(button(new Date(item.when).toLocaleDateString('ru')+' · '+item.q,()=>{
+   const ids=item.ids.filter(id=>!active||projectIds().has(id));
+   setScope(new Set(ids),true);
+   $('query').value=item.q;
+   $('desk').open=false;
+   $('search').requestSubmit();
+  }));
+ }
+ if(!desk.searches.length)sheet.append(make('p','Здесь появятся вопросы по выбранным книгам.'));
+}

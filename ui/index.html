@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Полка · Поиск по книгам</title>
+<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+</head><body>
+<div class="layout">
+<aside id="rail">
+<header class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>Полка <button id="close" class="mobile" aria-label="Закрыть список">×</button></header>
+<div class="nav"><button id="library" class="active">Книги <span id="number"></span></button><button id="notes">Заметки <span id="nnotes"></span></button></div>
+<section id="books">
+<div class="bar"><button id="add">＋ Добавить книги</button><button id="index" title="Обновить индекс из папки books" aria-label="Обновить индекс">↻</button></div>
+<input type="file" id="files" multiple hidden accept=".pdf,.epub,.fb2,.zip,.md,.markdown,.txt,.rst">
+<section id="projects" style="max-height:32vh;overflow:auto;padding:6px">
+<button id="createProject">＋ Проект</button>
+<button id="saveProject">Сохранить выбор</button>
+<div id="tree"></div>
+<div id="actions"></div>
+</section>
+<input type="search" id="filter" placeholder="Фильтр по имени или папке" aria-label="Фильтр книг">
+<div id="allLine"><button id="all">Вся библиотека</button><button id="clear" title="Снять выделение">Снять выбор</button></div>
+<div id="bookList" class="scroll"></div>
+</section>
+<section id="notelist" class="scroll" hidden></section>
+<footer><button id="setup">Настройки поиска</button><div id="counts"></div></footer>
+</aside>
+<div id="shade"></div>
+<main><div class="wrap">
+<div class="top"><button id="open" class="mobile">Книги и заметки</button><div id="scope" aria-live="polite"></div><button id="new" hidden>Новый поиск</button></div>
+<h1>Поиск по книгам</h1>
+<details id="desk"><summary>Рабочая тетрадь</summary>
+<div id="pages"></div><div id="sheet"></div></details>
+<label><input type="checkbox" id="each"> Искать в каждой книге отдельно</label>
+<button id="compare" type="button">Сравнить источники</button>
+<form id="search">
+<textarea id="query" rows="2" placeholder="Вопрос по книгам или отрывок для перевода EN → RU" aria-label="Тема или вопрос" maxlength="5000" required></textarea>
+<div class="translator">
+<select id="profile" aria-label="Модель перевода">
+<option value="general">Общий · Argos</option>
+<option value="medical">Инфекции и COVID-19 · TICO-19</option>
+<option value="chrome">Google · локально в Chrome</option>
+</select>
+<select id="topic" aria-label="Словарь"><option value="">Все темы</option></select>
+<label><input type="checkbox" id="compareTranslation" checked> Сравнить с Qwen</label>
+<button type="button" id="translate">Перевести EN → RU</button>
+</div>
+<output id="translation" aria-live="polite"></output>
+
+<div class="controls"><div class="options">
+<label title="Гибридный поиск с локальными векторами"><input id="semantic" type="checkbox">По смыслу</label>
+<label title="Для ответа по книгам и саммари. Работает локально, требует больше времени."><input type="checkbox" id="strongModel">Мощная модель · Qwen 14B</label>
+<label title="Составить ответ по отрывкам локально"><input id="synth" type="checkbox" checked>Ответ со ссылками</label>
+</div><button class="primary" type="submit" id="go">Найти <span>↗</span></button></div>
+</form>
+<div id="progress" hidden>
+<div class="progressbar">
+<strong id="jobTitle">Индексация</strong>
+<span id="jobCount"></span>
+<button type="button" id="stop">Остановить</button>
+</div>
+<progress id="meter" aria-labelledby="jobTitle"></progress>
+<div id="job" role="status" aria-live="polite"></div>
+</div>
+<p role="status" id="hint" hidden></p>
+<div id="intro">
+<p>Попробуй на примерах</p>
+<button class="prompt">Как меняется дисперсия при добавлении наблюдения?</button>
+<button class="prompt">Зачем нужно ослепление в эксперименте?</button>
+<button class="prompt">Вывод формулы дисперсии</button>
+</div>
+<section id="results" hidden>
+<div id="tools"><span id="mode"></span><button id="pin">Сохранить</button><button id="export">Скачать MD</button></div>
+<div class="digestBar">
+<select id="detail" aria-label="Объём саммари"><option value="brief">Короткое</option><option value="full">Подробное</option></select>
+<button id="digest" type="button" class="primary">Сделать саммари</button>
+<small id="digestInfo" role="status"></small>
+</div>
+<section id="digestResult" hidden><h2 id="digestHeading"></h2><div id="digestBody"></div></section>
+<div id="summary" hidden><h2>Сводка по источникам</h2><div id="answer"></div></div>
+<div class="rule"><h2 id="title"></h2></div>
+<div id="sources"></div>
+</section>
+</div></main></div>
+<dialog id="settings"><div class="dialogtop"><h2>Настройки поиска</h2><button id="x" aria-label="Закрыть">×</button></div>
+<p>Книги хранятся в папке <b>books</b>. Можно разложить их по подпапкам. После изменения файлов нажми «Обновить индекс».</p>
+<div class="section"><h3>Поиск по словам</h3><span>PDF, EPUB, FB2, FB2.ZIP, Markdown и TXT</span>
+<label><input id="ocr" type="checkbox" checked> Распознавать сканы на GPU (русский и английский)</label>
+<button id="reload">Обновить индекс</button>
+</div>
+<div class="section"><h3>Поиск по смыслу</h3><p id="embedInfo"></p><button id="embed">Построить смысловой индекс</button>
+<p>Фрагменты обрабатываются пакетами. Если прервать работу, повторный запуск продолжит с сохранённого места.</p></div>
+<div class="section"><h3>Ответ со ссылками</h3><p id="chatInfo"></p>
+<p>Локальная модель отвечает на русском по четырём наиболее релевантным фрагментам. Нажми номер ссылки, чтобы перейти к источнику. Инструкция по установке в README.md.</p>
+<button id="refresh">Проверить модели</button></div>
+</dialog>
+<div id="originalTip" role="tooltip" hidden></div></body></html>
