@@ -21,7 +21,7 @@ def generate(messages, model=engine.CHAT, limit=850):
         'model': model, 'messages': messages, 'stream': False, 'think': False,
         'options': {'num_ctx': 4096, 'temperature': 0.15, 'num_predict': limit}
     }
-    response = engine.ollama('chat',request,timeout=480)
+    response = engine.generate_local('chat',request,timeout=480)
     text = response['message']['content'].strip()
     if not text:
         raise ValueError('Пустой ответ модели')

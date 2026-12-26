@@ -57,7 +57,7 @@ def ask(model, prompt, data, schema, limit):
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
     ], "options": dict(engine.inference_options(model), num_predict=limit), "keep_alive": "2m"}
     try:
-        answer = engine.ollama("chat", body, timeout=1200)
+        answer = engine.generate_local("chat", body, timeout=1200)
         if answer.get("done_reason") == "length":
             return {}
         value = json.loads(answer["message"]["content"])

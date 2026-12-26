@@ -36,7 +36,8 @@ class ContextTests(unittest.TestCase):
         items=[dict(path='Book',loc=str(i),body='Материал '+str(i)+' '+('текст. '*230)) for i in range(9)]
         seen=set()
 
-        def fake(endpoint, request, timeout):
+        def fake(endpoint, request=None, timeout=None):
+            if endpoint=='tags':return {'models':[{'name':engine.CHAT,'digest':'test'}]}
             data=json.loads(request['messages'][1]['content'])
             if 'parts' in data:
                 seen.update(part['source'] for part in data['parts'])
@@ -50,7 +51,7 @@ class ContextTests(unittest.TestCase):
                                          'ids':[note['id'] for note in data['evidence']]}]}
             else:
                 response={'pairs':[]}
-            return {'message':{'content':json.dumps(response)}}
+            return {'done':True,'done_reason':'stop','message':{'role':'assistant','content':json.dumps(response)}}
 
         with patch.object(engine,'database',return_value=nullcontext()),patch.object(engine,'source_text',side_effect=lambda con,item:item),patch.object(engine,'models',return_value=[engine.CHAT]),patch.object(engine,'ollama',side_effect=fake):
             for mode in ('brief','full'):

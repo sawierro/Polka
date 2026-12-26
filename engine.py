@@ -4,6 +4,7 @@ import urllib.request, urllib.error
 from pathlib import Path
 from array import array
 from contextlib import contextmanager
+import generation
 import readers
 import excerpts
 
@@ -30,11 +31,15 @@ def ollama(endpoint,body=None,timeout=4):
     req=urllib.request.Request(OLLAMA+endpoint, data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'})
     try:
         with local.open(req,timeout=timeout) as response:
-            return json.loads(response.read(24<<20))
+            payload=response.read((24<<20)+1)
+            if len(payload)>24<<20:raise ValueError('Слишком большой ответ')
+            return generation.strict_json(payload)
     except urllib.error.HTTPError as ex:
-        message=ex.read(400).decode('utf-8','replace')
-        raise ValueError(f'Ollama: {ex.code} {message}') from ex
+        raise ValueError(f'Ollama: {ex.code}') from ex
     except (OSError,ValueError) as ex:raise ValueError('Нет ответа от локального Ollama. Проверь запуск и модели.') from ex
+
+def generate_local(endpoint,body,timeout):
+    return generation.local_call(ollama,endpoint,body,timeout)
 
 def models():
     ready = {}
@@ -520,7 +525,7 @@ def translate_llm(text, topic, terms, *, strict=False):
     if topic:
         prompt += " Тема: " + topic + "."
     messages = [{"role":"system","content":prompt},{"role":"user","content":text}]
-    result = ollama("chat",{"model":CHAT,"messages":messages,"stream":False,
+    result = generate_local("chat",{"model":CHAT,"messages":messages,"stream":False,
                     "options":{"temperature":0,"num_ctx":4096,"num_gpu":99,"num_predict":900}},timeout=360)
     translated = result["message"]["content"].strip()
     if translated.startswith(text):
@@ -580,7 +585,7 @@ def answer_with_model(result,model=CHAT):
             "messages":[{"role":"system","content":prompt},
                         {"role":"user","content":json.dumps(data,ensure_ascii=False)}],
             "options":dict(inference_options(model),num_predict=640),"keep_alive":"2m"}
-    response = ollama("chat",body,timeout=360)
+    response = generate_local("chat",body,timeout=360)
     facts = json.loads(response["message"]["content"])["facts"]
     sentences = []
     for fact in facts:

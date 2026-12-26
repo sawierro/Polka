@@ -24,7 +24,7 @@ def compose(messages, model, check, english):
         prompt=prompt.removesuffix('<|im_end|>\n')+'\nFocus ONLY on this student step: '+step
         prompt+='\nRespond with a single Socratic question in words only.<|im_end|>\n'
     for start in starters:
-        response=engine.ollama('generate',{
+        response=engine.generate_local('generate',{
             'model':model,'raw':True,'stream':False,
             'prompt':prompt+'<|im_start|>assistant\n'+start,
             'options':{'stop':['?'],'num_ctx':4096,'temperature':0,'num_predict':48}

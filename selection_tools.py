@@ -28,7 +28,7 @@ def generate(model, prompt, context, *, response_format=None, max_tokens=300):
     }
     if response_format:
         request["format"] = response_format
-    value = engine.ollama("chat", request, timeout=360).get("message", {}).get("content", "").strip()
+    value = engine.generate_local("chat", request, timeout=360).get("message", {}).get("content", "").strip()
     if not value:
         raise ValueError("Локальная модель вернула пустой ответ.")
     return value
