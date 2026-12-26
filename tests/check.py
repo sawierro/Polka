@@ -26,6 +26,19 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         path=Path(self.tmp.name)
+        import offline
+        from array import array
+        from unittest.mock import patch
+        def vectors(texts,query=False):
+            return [array('f',[0,1]) if 'маскировка' in x.lower() else array('f',[1,0]) for x in texts]
+        (path/'dictionary.txt').write_text(
+            'gradient descent = градиентный спуск\nsample variance = выборочная дисперсия\n'
+            '[Биология и биохимия]\ncell = клетка\n[Программирование и данные]\ncell = ячейка\n',encoding='utf8')
+        self.enterContext(patch.object(offline,'root',path))
+        self.enterContext(patch.object(e,'term_index',e.build_term_index()))
+        self.enterContext(patch.object(e,'make_vectors',vectors))
+        self.enterContext(patch.object(e,'models',return_value={e.EMBED:'synthetic',e.CHAT:'test-2'}))
+        self.enterContext(patch.object(e,'OLLAMA','disabled://unplanned/'))
         e.BOOKS=path/'books';e.STATE=path/'data';e.DB=e.STATE/'test.sqlite3'
         e.init();e.cancel.clear()
         (e.BOOKS/"variance.txt").write_text("Выборочная дисперсия при добавлении наблюдения. Σ квадратов. Sample variance.",encoding="utf8")
