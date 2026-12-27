@@ -218,6 +218,29 @@ class Browser(unittest.TestCase):
         expect(tab.locator('#pages')).to_contain_text('Цитаты')
         return tab
 
+    def test_recover_summary_from_job_panel(self):
+        import synthesis
+        from llm import jobs
+        materials=engine.retrieval('Synthetic book',[],False)
+        payload=dict(operation='saved-summary',result=materials,detail='full')
+        with jobs.claim('saved-summary','/synthesis',payload) as job:
+            job.record(1,'first',{'notes':[]})
+        jobs.recover_interrupted()
+
+        def compose(result,model,detail,coverage,chapter):
+            self.assertEqual(jobs.active.get().prior(1,'first'),{'notes':[]})
+            chapter.update(sections=[dict(title='Глава')])
+            return '### Глава\n\nВосстановленный текст.'
+
+        with patch.object(synthesis,'compose',side_effect=compose):
+            tab=self.tab()
+            tab.locator('#generationJobs summary').click()
+            expect(tab.locator('#generationJobList')).to_contain_text('Прервано')
+            tab.get_by_role('button',name='Повторить с сохранённого шага').click()
+            expect(tab.locator('#digestBody')).to_contain_text('Восстановленный текст.')
+            expect(tab.locator('#digestBody')).to_contain_text('Пересобрать раздел')
+            expect(tab.locator('#generationJobList')).to_contain_text('Готово')
+
     def test_help(self):
         import help_chat
         tab=self.tab()

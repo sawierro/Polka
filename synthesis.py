@@ -60,6 +60,32 @@ def ask(model, prompt, data, schema, limit):
     return json.loads(answer["message"]["content"])
 
 
+VERDICT = {"type":"string","enum":["supported","partial","contradicted","insufficient"]}
+SUPPORT = object_schema({"checks":list_schema({"id":INT,"verdict":VERDICT})})
+
+
+def supported_claims(model, claims):
+    """Check proposed prose against only the exact quotes assigned to it."""
+    if not claims:
+        return set()
+    accepted=set()
+    for group in batches(claims, 3300, 5):
+        answer=ask(model, (
+            "Независимо проверь каждое утверждение text по дословным quotes. "
+            "Проверь каждую часть вывода, субъект, группу, направление эффекта, отрицание, "
+            "числа с единицами, условия и ограничения. Цитата про взрослых не подтверждает "
+            "вывод про все возрасты. Верни checks с каждым id ровно раз и verdict: "
+            "supported если подтверждено всё, partial если только часть, contradicted "
+            "если есть противоречие, insufficient если опоры не хватает. При сомнении insufficient."
+        ), {"claims":group}, SUPPORT, 380)
+        rows=answer.get("checks",[])
+        expected={part["id"] for part in group}
+        if (len(rows)!=len(expected) or {row["id"] for row in rows}!=expected):
+            raise ValueError("Модель не проверила все утверждения.")
+        accepted.update(row["id"] for row in rows if row["verdict"]=="supported")
+    return accepted
+
+
 def normalized(text):
     return " ".join(text.split())
 
@@ -102,6 +128,7 @@ def review_batch(model, question, group, full):
         data = {"question": question, "parts": pending}
         reply = ask(model, prompt, data, NOTES, 1500 if full else 950)
         expected = {part["id"]: part for part in pending}
+        proposed = {}
         for entry in reply.get("notes", []) if isinstance(reply.get("notes"), list) else []:
             if not isinstance(entry, dict) or type(entry.get("id")) is not int:
                 continue
@@ -113,7 +140,9 @@ def review_batch(model, question, group, full):
             if (not quote or quote not in part["passage"] or not russian(text)
                     or numeric_values(text) - numeric_values(quote)):
                 continue
-            notes[part["id"]] = {**part, "text": text, "quote": quote, "topic": entry["topic"][:120]}
+            proposed[part["id"]] = {**part, "text": text, "quote": quote, "topic": entry["topic"][:120]}
+        verified=supported_claims(model,[dict(id=k,text=n["text"],quotes=[n["quote"]]) for k,n in proposed.items()])
+        notes.update((key,proposed[key]) for key in verified)
         pending = [part for part in pending if part["id"] not in notes]
         if not pending:
             break
@@ -129,7 +158,7 @@ def review_batch(model, question, group, full):
     return [notes[part["id"]] for part in group]
 
 
-def differences(model, notes):
+def differences(model, notes, changed=None):
     if len({note["source"] for note in notes}) < 2:
         return []
     evidence = {note["id"]: {key: note[key] for key in ("id", "source", "topic", "quote")}
@@ -140,7 +169,7 @@ def differences(model, notes):
     # Also compare adjacent subjects across batch boundaries.
     boundaries = [left[-2:]+right[:2] for left,right in zip(groups,groups[1:])]
     for group in groups+boundaries:
-        if len({entry["source"] for entry in group}) < 2:
+        if len({entry["source"] for entry in group}) < 2 or (changed is not None and not any(entry["source"] in changed for entry in group)):
             continue
         proposed = ask(model, (
             "Найди до трёх пар цитат из разных источников с несовместимыми утверждениями "
@@ -159,6 +188,8 @@ def differences(model, notes):
                 continue
             a, b = evidence[left], evidence[right]
             key = tuple(sorted((left, right)))
+            if changed is not None and not changed.intersection((a["source"],b["source"])):
+                continue
             if a["source"] == b["source"] or a["quote"] == b["quote"] or key in seen:
                 continue
             seen.add(key)
@@ -177,7 +208,7 @@ def differences(model, notes):
     return confirmed
 
 
-def compose(result, model, detail, coverage=None):
+def compose(result, model, detail, coverage=None, structure=None):
     if model not in (engine.CHAT, engine.STRONG) or model not in engine.models():
         raise ValueError("Модель недоступна. Обновите список в настройках поиска.")
     if detail not in ("brief", "full") or not result["items"]:
@@ -203,7 +234,7 @@ def compose(result, model, detail, coverage=None):
                         sources=len({n["source"] for n in notes}),skipped=len(parts)-len(notes))
     if not full:
         return brief_summary(notes, result["question"])
-    return chapter(model, result["question"][:750], notes)
+    return chapter(model, result["question"][:750], notes, structure=structure)
 
 
 def brief_summary(notes, question):
@@ -287,7 +318,7 @@ def chapter_paragraphs(model, question, title, group, continuity, stage, heading
     for attempt in range(2):
         result = ask(model, prompt, data, CHAPTER, 1550).get("paragraphs")
         if isinstance(result, list) and result:
-            paragraphs, used = [], set()
+            paragraphs, used, claims = [], set(), []
             for item in result:
                 if not isinstance(item, dict) or not isinstance(item.get("text"), str):
                     break
@@ -301,36 +332,131 @@ def chapter_paragraphs(model, question, title, group, continuity, stage, heading
                     break
                 used.update(ids)
                 sources = list(dict.fromkeys(by_id[key]["source"] for key in ids))
-                paragraphs.append((" ".join(text.split()), sources))
-            if len(paragraphs) == len(result) and used == by_id.keys():
+                paragraphs.append((" ".join(text.split()), sources, list(dict.fromkeys(ids))))
+                claims.append(dict(id=len(claims),text=text,quotes=[by_id[key]["quote"] for key in ids]))
+            if (len(paragraphs) == len(result) and used == by_id.keys()
+                    and len(supported_claims(model,claims))==len(claims)):
                 return paragraphs
         if not attempt:
             prompt += " Проверь JSON: только допустимые ids, ни один фрагмент не пропущен, никаких новых чисел."
     raise ValueError("Модель не смогла собрать связный раздел со ссылками. Попробуйте мощную модель или сузьте подборку.")
 
 
-def chapter(model, question, notes):
-    plan = plan_chapter(model, question, notes)
-    conflicts = differences(model, notes)
-    chapters = []
+def section_body(model, question, section, sections, notes, index):
+    items=[notes[key] for key in section["ids"]]
+    evidence = [{"id": n["id"], "source": n["source"], "book": n["book"], "idea": normalized(n["text"])[:700],
+                 "quote": n["quote"][:650]} for n in items]
+    groups = list(batches(evidence, 3000, 5))
+    paragraphs = []
     continuity = ""
-    for index, (title, items) in enumerate(plan):
-        parts = []
-        evidence = [{"id": n["id"], "source": n["source"], "book": n["book"], "idea": normalized(n["text"])[:700],
-                     "quote": n["quote"][:650]} for n in items]
-        groups = list(batches(evidence, 3000, 5))
-        for group_index, group in enumerate(groups):
-            first = index == 0 and group_index == 0
-            last = index == len(plan)-1 and group_index == len(groups)-1
-            stage = "complete" if first and last else "opening" if first else "ending" if last else "middle"
-            paragraphs = chapter_paragraphs(model, question, title, group, continuity, stage,
-                                             [heading for heading, _ in plan[:12]], [])
-            for text, sources in paragraphs:
-                parts.append(text+" "+" ".join(f"[{source}]" for source in sources))
-            continuity = paragraphs[-1][0][-420:]
-        chapters.append("### "+title+"\n\n"+"\n\n".join(parts))
+    for group_index, group in enumerate(groups):
+        first = index == 0 and group_index == 0
+        last = index == len(sections)-1 and group_index == len(groups)-1
+        stage = "complete" if first and last else "opening" if first else "ending" if last else "middle"
+        block = chapter_paragraphs(model, question, section["title"], group, continuity, stage,
+                                   [entry["title"] for entry in sections[:12]], [])
+        paragraphs.extend(dict(text=text,sources=sources,ids=ids) for text,sources,ids in block)
+        continuity = block[-1][0][-420:]
+    return {**section,"paragraphs":paragraphs}
+
+
+def render_chapter(sections, conflicts):
+    chapters=["### "+section["title"]+"\n\n"+"\n\n".join(
+        para["text"]+" "+" ".join(f"[{source}]" for source in para["sources"])
+        for para in section["paragraphs"]) for section in sections]
     if conflicts:
         chapters.append("### Расхождения между источниками\n\n"+"\n\n".join(
             item["text"]+" "+" ".join(f"[{source}]" for source in item["sources"])
             for item in conflicts))
     return "\n\n".join(chapters)
+
+
+def chapter(model, question, notes, *, structure=None):
+    plan = plan_chapter(model, question, notes)
+    conflicts = differences(model, notes)
+    sections = [dict(title=title,ids=[note["id"] for note in items]) for title,items in plan]
+    by_id={note["id"]:note for note in notes}
+    sections=[section_body(model,question,section,sections,by_id,index)
+              for index,section in enumerate(sections)]
+    if structure is not None:
+        structure.update(notes=notes,sections=sections,conflicts=conflicts)
+    return render_chapter(sections,conflicts)
+
+
+def current_source(con,item):
+    try:
+        return engine.source_text(con,item)
+    except ValueError:
+        rows=con.execute("""SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature
+            FROM chunks c JOIN books b ON b.id=c.book WHERE b.id=? AND c.loc=? AND c.page IS ?
+            ORDER BY c.id LIMIT 2""",(item["book"],item["loc"],item.get("page"))).fetchall()
+        if len(rows)!=1 or rows[0]["signature"]==item["signature"]:
+            raise ValueError("Не удалось однозначно найти новую версию отрывка. Повторите поиск.")
+        return engine.excerpts.complete(con,dict(rows[0]))
+
+
+def rebuild(result, structure, selected, model):
+    sections=structure["sections"]
+    if type(selected) is not int or not 0<=selected<len(sections):
+        raise ValueError("Выберите раздел главы.")
+    if model not in engine.models():
+        raise ValueError("Модель главы недоступна.")
+    old={note["id"]:note for note in structure["notes"]}
+    target={old[key]["source"] for key in sections[selected]["ids"]}
+    items=list(result["items"])
+    changed=set()
+    with engine.database() as con:
+        for index in sorted(target):
+            item=items[index-1]
+            current=current_source(con,item)
+            if any(current.get(key)!=item.get(key) for key in ("id","signature","body","path","loc","page")):
+                items[index-1]=current
+                changed.add(index)
+        refreshed_books={items[index-1]["book"] for index in changed}
+        for index,item in enumerate(items,1):
+            if index in target:
+                continue
+            if item["book"] in refreshed_books:
+                current=current_source(con,item)
+                if current["signature"]!=item["signature"]:
+                    items[index-1]=current
+                    changed.add(index)
+            else:
+                engine.source_text(con,item)
+    question=result["question"][:750]
+    notes={key:n for key,n in old.items() if n["source"] not in changed}
+    next_id=max(old,default=0)+1
+    replacements={}
+    for source in sorted(changed):
+        # A long source may span sections. Update each dependent section and keep other IDs.
+        original=[n for n in old.values() if n["source"]==source]
+        pieces=split_text(items[source-1]["body"])
+        pending=[]
+        for piece in pieces:
+            if piece.strip():
+                pending.append(dict(id=next_id,source=source,book=original[0]["book"],passage=piece))
+                next_id+=1
+        if not pending:
+            raise ValueError("В новой версии отрывка нет читаемого текста.")
+        for position,note in enumerate(original):
+            lo=min(position,len(pending)-1)
+            hi=len(pending) if position==len(original)-1 else lo+1
+            replacements[note["id"]]=[n["id"] for n in pending[lo:hi]]
+        for group in batches(pending,4100,3):
+            notes.update((note["id"],note) for note in review_batch(model,question,group,True))
+    refreshed=[]
+    for index,section in enumerate(sections):
+        sources={old[key]["source"] for key in section["ids"]}
+        ids=list(dict.fromkeys(key for old_id in section["ids"] for key in
+                 replacements.get(old_id,[old_id])))
+        refreshed.append({**section,"ids":ids})
+        if index==selected or sources & changed:
+            refreshed[-1]=section_body(model,question,refreshed[-1],sections,notes,index)
+    conflicts=structure["conflicts"]
+    if changed:
+        conflicts=[item for item in conflicts if not changed.intersection(item["sources"])]
+        conflicts+=differences(model,list(notes.values()),changed)
+    synth=dict(notes=list(notes.values()),sections=refreshed,conflicts=conflicts)
+    coverage=dict(parts=len(notes),verified=sum(not n.get("extract") for n in notes.values()),
+                  extracts=sum(bool(n.get("extract")) for n in notes.values()),sources=len(items),skipped=0)
+    return ({**result,"items":items},synth,coverage)

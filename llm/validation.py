@@ -85,6 +85,5 @@ def local_call(transport,endpoint,request,timeout):
         if isinstance(schema,dict):
             validate(parsed,schema)
     if job:
-        jobs.checkpoint()
         job.record(step,version,reply)
     return reply

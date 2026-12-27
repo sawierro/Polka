@@ -33,6 +33,10 @@ class ExampleService(BaseHTTPRequestHandler):
         if self.path=='/api/chat':
             assert body['stream'] is False
             data=json.loads(body['messages'][1]['content'])
+            if 'claims' in data:
+                self.reply({'done':True,'done_reason':'stop','message':{'role':'assistant','content':json.dumps(
+                    {'checks':[{'id':claim['id'],'verdict':'supported'} for claim in data['claims']]})}})
+                return
             assert data['passages'][0]['id']==1
             self.reply({'done':True,'done_reason':'stop','message':{'role':'assistant','content':json.dumps({'facts':[{'text':'Тест ответа.','source':1,'quote':data['passages'][0]['text']}]})}})
 

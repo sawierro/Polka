@@ -101,17 +101,22 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<limit:raise ValueError('Некорректный размер запроса')
             d=json.loads(self.rfile.read(n))
             if self.path=='/job':
-                return self.send_data(jobs.control(d['operation'],d['action']))
-            if self.path in ('/answer','/synthesis','/explain','/tutor','/write','/exam','/tutor-query') or (
+                action=d['action']
+                if action=='list':
+                    return self.send_data({'jobs':jobs.listing()})
+                if action in ('retry','result'):
+                    route,payload=jobs.saved_input(d['operation'])
+                    self.path=route
+                    return self.send_data({'route':route,'detail':payload.get('detail'),'result':payload.get('result'),
+                        'response':self.generate(d['operation'],payload,read_only=action=='result',
+                                                 resume=action=='retry')})
+                return self.send_data(jobs.control(d['operation'],action))
+            if self.path in ('/answer','/synthesis','/chapter-rebuild','/explain','/tutor','/write','/exam','/tutor-query') or (
                     self.path=='/cloud' and d.get('action')=='run'):
                 key=d.get('operation') or gateway.current.get().id
-                with jobs.claim(key,self.path,d) as job:
-                    result=job.cached
-                    if result is None:
-                        result,status=self.dispatch(d)
-                        job.finish(result)
-                return self.send_data(result)
-            result,status=self.dispatch(d)
+                return self.send_data(self.generate(key,d))
+            with gateway.shared_budget(d.get('budget') if self.path=='/translate' else None):
+                result,status=self.dispatch(d)
             self.send_data(result,code=status)
         except jobs.Stopped:
             self.send_data({'error':'Задание остановлено. Отправленный запрос мог израсходовать квоту.'},code=409)
@@ -122,6 +127,25 @@ class Handler(BaseHTTPRequestHandler):
             code=gateway.current.get().id
             message=str(ex)[:450] if type(ex) is ValueError or isinstance(ex,gateway.Failure) else 'Не удалось выполнить операцию. Проверьте данные.'
             self.send_data({'error':message+' · '+code[:8],'operation':code,'status':getattr(ex,'status','INVALID')},code=400)
+
+    def generate(self,key,data,read_only=False,resume=False):
+        state=jobs.control(key,'status')['status'] if read_only or resume else None
+        if read_only and state!='done':
+            raise jobs.Conflict('Результат ещё не готов.')
+        group=data.get('budget',key)
+        if self.path=='/cloud':
+            group=data.get('data',{}).get('budget',key)
+        with gateway.shared_budget(group),jobs.claim(key,self.path,data) as job:
+            if job.cached is not None:
+                return job.cached
+            if resume and state=='interrupted' and group is not None:
+                gateway.continue_budget()
+            with jobs.execution_slot(self.path,data,job):
+                result,_=self.dispatch(data)
+                if 'chapter' in result:
+                    result['chapter_id']=key
+                job.finish(result)
+            return result
 
     def dispatch(self,d):
         if self.path in ('/help','/help-index'):
@@ -149,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path=='/tutor':
             import study
             result=study.tutor(d)
+        elif self.path=='/workspace-history':
+            from workspace_store import history
+            result=history(d)
         elif self.path=='/workspace':
             from workspace_store import workspace
             result,status=workspace(d)
@@ -195,6 +222,13 @@ class Handler(BaseHTTPRequestHandler):
             ids=d.get('ids',[])
             if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
             result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True)
+        elif self.path=='/chapter-rebuild':
+            import synthesis
+            previous=jobs.chapter_result(d.get('chapter'))
+            updated,chapter,coverage=synthesis.rebuild(previous['materials'],previous['chapter'],
+                                                        d.get('section'),previous['model'])
+            result=dict(answer=synthesis.render_chapter(chapter['sections'],chapter['conflicts']),
+                        model=previous['model'],coverage=coverage,chapter=chapter,materials=updated)
         elif self.path in ('/answer','/synthesis'):
             import model_setup
             model=model_setup.model_for('summary',d.get('strong'))
@@ -205,7 +239,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 import synthesis
                 coverage={}
-                result={'answer':synthesis.compose(d['result'],model,d['detail'],coverage),'model':model,'coverage':coverage}
+                chapter={} if d['detail']=='full' else None
+                result={'answer':synthesis.compose(d['result'],model,d['detail'],coverage,chapter),
+                        'model':model,'coverage':coverage}
+                if chapter is not None:
+                    result.update(chapter=chapter,materials=d['result'])
         elif self.path=='/save':result={'id':e.save(d['result'],d.get('operation'))}
         elif self.path=='/note':result=e.note(int(d['id']))
         elif self.path=='/delete':
@@ -243,6 +281,7 @@ class LibraryServer(ThreadingHTTPServer):
 def server():
     import cloud_cli
     e.init()
+    jobs.recover_interrupted()
     http=LibraryServer(('127.0.0.1',0),Handler)
     http.host='127.0.0.1:'+str(http.server_port)
     http.key=secrets.token_urlsafe(32);http.tickets={}

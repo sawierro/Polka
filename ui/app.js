@@ -12,7 +12,7 @@ async function call(url,data={},file=null){
  const headers={'X-Shelf':key,'Content-Type':'application/json'};
  if(file){headers['X-Name']=encodeURIComponent(file.name);headers['Content-Type']='application/octet-stream'}
  const r=await fetch('/'+url,{method:'POST',headers,body:file||JSON.stringify(data),cache:'no-store'});
- const out=await r.json();if(!r.ok)throw Object.assign(Error(out.error||'Ошибка сервера'),{conflict:r.status===409?out:null});return out;
+ const out=await r.json();if(!r.ok)throw Object.assign(Error(out.error||'Ошибка сервера'),{status:out.status,conflict:r.status===409?out:null});return out;
 }
 const fail=e=>hint(e.message);
 function toggle(on){document.body.classList.toggle('show',on)}
@@ -541,6 +541,61 @@ function renderReferences(container,value){
   }else container.append(document.createTextNode(part))
  }
 }
+function digestFrom(data,detail){
+ return {title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,
+  coverage:data.coverage,detail,chapterId:data.chapter_id,sections:data.chapter?.sections.map(section=>section.title)};
+}
+const jobLabels={waiting:'В очереди',running:'Выполняется',paused:'Пауза',interrupted:'Прервано',
+ failed:'Ошибка',done:'Готово',cancelled:'Остановлено'};
+async function refreshGenerationJobs(){
+ const list=$('generationJobList');
+ try{
+  const {jobs}=await call('job',{action:'list'});
+  list.replaceChildren();
+  if(!jobs.length)list.append(make('p','Заданий пока нет.'));
+  for(const job of jobs){
+   const row=make('p');
+   const name=job.question||({'/synthesis':'Саммари','/chapter-rebuild':'Раздел главы','/cloud':'Облачный запрос'}[job.route]||job.route);
+   row.append(make('span',name+' · '+jobLabels[job.status]+' · обращений '+job.calls+' '));
+   const control=(label,action)=>row.append(button(label,async()=>{
+    await call('job',{operation:job.id,action});
+    await refreshGenerationJobs();
+   }));
+   if(['waiting','running'].includes(job.status))control('Пауза','pause');
+   if(job.status==='paused')control('Продолжить','resume');
+   if(['waiting','running','paused','interrupted'].includes(job.status))control('Отменить','cancel');
+   if(job.route==='/cloud'&&job.delivery==='UNKNOWN')row.append(make('span','Доставка неизвестна. Проверьте квоту перед новой отправкой.'));
+   if(['/synthesis','/chapter-rebuild'].includes(job.route)&&['done','failed','interrupted'].includes(job.status)){
+    row.append(button(job.status==='done'?'Открыть':'Повторить с сохранённого шага',async()=>{
+     if(busy)return;
+     busy=true;
+     buttons();
+     try{
+      const data=await call('job',{operation:job.id,action:job.status==='done'?'result':'retry'});
+      const materials=data.response.materials||data.result;
+      display({...materials,mode:'Задание',digest:digestFrom(data.response,data.detail||'full')});
+     }finally{
+      busy=false;
+      buttons();
+      await refreshGenerationJobs();
+     }
+    }));
+   }
+   list.append(row);
+  }
+ }catch(error){list.textContent=error.message}
+}
+$('refreshGenerationJobs').onclick=refreshGenerationJobs;
+$('generationJobs').ontoggle=()=>{if($('generationJobs').open)refreshGenerationJobs()};
+async function rebuildSection(r,index){
+ if(busy||result!==r)return;
+ busy=true;
+ buttons();
+ try{
+  const data=await call('chapter-rebuild',{operation:crypto.randomUUID(),chapter:r.digest.chapterId,section:index});
+  if(result===r)display({...r,...data.materials,saved:undefined,answer:'',evidence:[],digest:digestFrom(data,'full')});
+ }finally{busy=false;buttons();if($('generationJobs').open)refreshGenerationJobs()}
+}
 function showDigest(r){
  $('digestResult').hidden=!r.digest;
  $('digestInfo').textContent=r.items.length+' фрагм.';
@@ -553,12 +608,17 @@ function showDigest(r){
  const full=r.digest.detail==='full'||r.digest.title==='Подробное саммари';
  const body=make(full?'article':'div','',full?'digestLongread':'digestBrief');
  if(full){
+  let sectionIndex=0;
   for(const block of r.digest.text.trim().split(/\n\s*\n/)){
    const heading=block.match(/^### ([^\n]+)$/);
    const node=make(heading?'h3':'p');
    if(heading)node.textContent=heading[1];
    else renderReferences(node,block);
    body.append(node);
+   if(heading&&r.digest.chapterId&&sectionIndex<(r.digest.sections?.length||0)){
+    const index=sectionIndex++;
+    body.append(button('Пересобрать раздел',()=>rebuildSection(r,index)));
+   };
   }
  }else if(r.digest.text.startsWith('- ')){
   const list=make('ul');
@@ -604,10 +664,10 @@ $('digest').onclick=async()=>{
    delete r.saved;
    $('pin').textContent='Сохранить копию';
   }
-  r.digest={title:detail==='full'?'Полное саммари':'Быстрое саммари',text:data.answer,model:data.model,coverage:data.coverage,detail};
+  r.digest=digestFrom(data,detail);
   if(result===r)showDigest(r);
  }catch(e){$('digestInfo').textContent=e.message}
- finally{$('jobControls').replaceChildren();busy=false;buttons()}
+ finally{$('jobControls').replaceChildren();busy=false;buttons();if($('generationJobs').open)refreshGenerationJobs()}
 };
 $('new').onclick=()=>{if(busy)return;result=null;$('results').hidden=true;$('query').value='';$('new').hidden=true;hint();$('intro').hidden=!state.books.some(b=>b.path==='Примеры/Дисперсия.md');$('query').focus()};
 $('search').onsubmit=async ev=>{
@@ -780,8 +840,10 @@ function aligned(target,translated,original,after=' '){
 }
 document.addEventListener('scroll',()=>{$('originalTip').hidden=true},true);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.aligned'))$('originalTip').hidden=true});
-async function translatedUnit(unit,{profile,topic,glossaryVersion,translationCache},progress){
+async function translatedUnit(unit,settings,progress){
+ const {profile,topic,glossaryVersion,translationCache,budget}=settings;
  if(unit.verbatim)return {...unit,translation:unit.original};
+ if(settings.budgetError)throw settings.budgetError;
  const pieces=[];
  let unchanged=false;
  for(const piece of passages(unit.original)){
@@ -789,8 +851,13 @@ async function translatedUnit(unit,{profile,topic,glossaryVersion,translationCac
   let value=glossaryVersion===null?null:translationCache.get(cacheKey);
   if(!value){
    const text=profile==='chrome'?await chromeTranslation(piece,progress):null;
-   value=text===null?await call('translate',{text:piece,profile,topic}):
-    await call('check-translation',{text:piece,translated:text,topic});
+   try{
+    value=text===null?await call('translate',{text:piece,profile,topic,budget}):
+     await call('check-translation',{text:piece,translated:text,topic});
+   }catch(error){
+    if(error.status==='LIMIT')settings.budgetError=error;
+    throw error;
+   }
    if(glossaryVersion!==null&&!value.original_used){
     if(translationCache.size>=400)translationCache.delete(translationCache.keys().next().value);
     translationCache.set(cacheKey,value);
@@ -811,7 +878,7 @@ async function translateText(text){
  if(!text)return hint('Выделите текст книги или введите его в поле вопроса.');
  const progress=make('small','Перевожу…','translationStatus');
  const body=make('p');
- const settings={translationCache:new Map(),profile:$('profile').value,topic:$('topic').value};
+ const settings={budget:crypto.randomUUID(),translationCache:new Map(),profile:$('profile').value,topic:$('topic').value};
  $('translation').replaceChildren(body,progress);
  $('translate').disabled=true;
  let skipped=0,firstError='';
@@ -1055,7 +1122,7 @@ function quotesPage(sheet){
     const profile=$('profile').value,topic=$('topic').value;
     if(!await registerTranslation(x,run))return;
     const version=()=>call('topics').then(data=>data.glossary_version);
-    const settings={translationCache:new Map(),profile,topic,glossaryVersion:await version()};
+    const settings={budget:run.id,translationCache:new Map(),profile,topic,glossaryVersion:await version()};
     const progress=make('small'),pairs=[];
     for(const unit of translationUnits(x.original)){
      if(run.state()==='obsolete')return;
@@ -1064,7 +1131,7 @@ function quotesPage(sheet){
     }
     const glossary=await version();
     if(run.state()==='obsolete')return;
-    const proposal={run:run.id,text:translationText(pairs),pairs,settings:{...settings,translationCache:undefined}};
+    const proposal={run:run.id,text:translationText(pairs),pairs,settings:{profile,topic,glossaryVersion:settings.glossaryVersion}};
     if(run.state()==='current'&&!x.manual&&settings.glossaryVersion===glossary){
      acceptTranslation(x,proposal);
     }else{
@@ -1074,6 +1141,23 @@ function quotesPage(sheet){
     }
    }),
    button('Открыть источник',()=>{display({question:'',items:[x],mode:'Цитата'});$('sources').scrollIntoView()}));
+  const versions=make('details');
+  versions.append(make('summary','История перевода'));
+  const history=make('div');
+  versions.append(history);
+  const folder=deskKey;
+  versions.ontoggle=async()=>{
+   if(!versions.open)return;
+   try{
+    const reply=await call('workspace-history',{folder,quote:x.entryId});
+    history.replaceChildren();
+    for(const version of reply.versions){
+     history.append(make('p','Ревизия '+version.revision),make('blockquote',version.translation||version.proposal?.text||''));
+    }
+    if(!reply.versions.length)history.textContent='Сохранённых версий пока нет.';
+   }catch(error){history.textContent=error.message}
+  };
+  card.append(versions);
   if(x.proposal){
    const proposal=x.proposal,preview=make('blockquote',proposal.text);
    preview.hidden=true;
@@ -1086,7 +1170,7 @@ function quotesPage(sheet){
     card.append(button('Повторить проблемные места',async()=>{
      const run=beginRun(x,'translation',()=>[x.original,x.alignment]);
      if(!await registerTranslation(x,run))return;
-     const settings={...x.translationSettings,translationCache:new Map()};
+     const settings={...x.translationSettings,budget:run.id,translationCache:new Map()};
      if((await call('topics')).glossary_version!==settings.glossaryVersion)throw Error('Словарь изменился. Запустите полный перевод.');
      const pairs=[];
      for(const unit of x.alignment){
@@ -1216,7 +1300,7 @@ function tutorPage(sheet){
   try{
    const provider=await cloudProvider('tutor');
    const translated=provider==='local'&&english.checked&&/[а-яё]/i.test(question)?
-    (await call('tutor-query',{question,glossary:session.glossary})).text:question;
+    (await call('tutor-query',{question,glossary:session.glossary,budget:run.id})).text:question;
    const items=[];
    const ids=picked().map(b=>b.id);
    if(ids.length){
@@ -1229,7 +1313,7 @@ function tutorPage(sheet){
    const sources=items.slice(0,2);
    if(run.state()!=='current')return;
    const lesson=session.lesson||{id:crypto.randomUUID(),original:session.turns[session.start||0]?.question||question};
-   const answer=await cloudRun('tutor',{original:lesson.original,help:help.value,question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
+   const answer=await cloudRun('tutor',{budget:run.id,original:lesson.original,help:help.value,question,translated,model:model.value,guide:model.value!=='qwen2.5:3b',check,
     glossary:session.glossary,english:english.checked,history:session.turns.slice(session.start||0).slice(-3).map(({input,output})=>({input,output})),sources:sources.map(x=>x.body),items:sources},provider);
    if(run.state()!=='current')return;
    session.lesson=lesson;
@@ -1412,6 +1496,7 @@ function examPage(sheet){
    desk.diagnostic={id:crypto.randomUUID(),key:sessionKey(),steps:lines.map((topic,position)=>({topic,position,id:crypto.randomUUID(),status:'Ожидает'}))};
    saveDesk();
   }
+  const budget=crypto.randomUUID();
   for(const step of desk.diagnostic.steps){
    if(job.state()!=='current')return;
    if(desk.cards.some(c=>c.entryId===step.id))continue;
@@ -1425,7 +1510,7 @@ function examPage(sheet){
      saveDesk();
     }
     const source=step.source;
-    const quiz=await call('exam',{operation:step.id,action:'quiz',source,topic});
+    const quiz=await call('exam',{operation:step.id,budget,action:'quiz',source,topic});
     if(job.state()!=='current')return;
     const at=desk.cards.findIndex(c=>c.diagnostic===desk.diagnostic.id&&c.position>step.position);
     desk.cards.splice(at<0?desk.cards.length:at,0,{entryId:step.id,diagnostic:desk.diagnostic.id,position:step.position,
@@ -1434,6 +1519,10 @@ function examPage(sheet){
    }catch(error){
     if(job.state()!=='current')return;
     step.status='Ошибка · '+error.message;
+    if(error.status==='LIMIT'){
+     saveDesk();
+     break;
+    }
    }
    saveDesk();
    renderSteps();

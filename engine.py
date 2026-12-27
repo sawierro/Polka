@@ -650,11 +650,11 @@ def answer_with_model(result,model=CHAT,evidence=None):
                         {"role":"user","content":json.dumps(data,ensure_ascii=False)}],
             "options":dict(inference_options(model),num_predict=640),"keep_alive":"2m"}
     response = generate_local("chat",body,timeout=360)
-    from synthesis import numeric_values
+    from synthesis import numeric_values, supported_claims
     parsed = generation.strict_json(response["message"]["content"])
     generation.validate(parsed,schema)
     facts = parsed["facts"]
-    sentences = []
+    candidates = []
     for fact in facts:
         number = fact["source"]
         if type(number) is not int or not 1<=number<=len(passages):
@@ -664,9 +664,16 @@ def answer_with_model(result,model=CHAT,evidence=None):
         offset=passages[number-1]["text"].find(quote)
         if not sentence or not quote or offset<0 or numeric_values(sentence)-numeric_values(quote):
             raise ValueError("Нет дословной опоры для утверждения или его чисел.")
-        if evidence is not None:
-            evidence.append(dict(source=number,quote=quote,offset=offset,signature=verified[number-1].get("signature")))
-        sentences.append(f"{sentence} [{number}]")
+        candidates.append((sentence,dict(source=number,quote=quote,offset=offset,
+                                        signature=verified[number-1].get("signature"))))
+    accepted=supported_claims(model,[dict(id=index,text=text,quotes=[item["quote"]])
+                                    for index,(text,item) in enumerate(candidates)])
+    sentences=[]
+    for index,(text,item) in enumerate(candidates):
+        if index in accepted:
+            sentences.append(f"{text} [{item['source']}]")
+            if evidence is not None:
+                evidence.append(item)
     return (" ".join(sentences) or "В найденных отрывках недостаточно данных для ответа."), model
 
 def save(result,operation=None):

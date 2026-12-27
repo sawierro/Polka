@@ -4,6 +4,7 @@ import json
 import uuid
 
 import engine
+import desk_entities
 
 
 SEQUENCES=('quotes','cards','turns','searches')
@@ -83,6 +84,7 @@ def workspace(request):
         data, revision = (json.loads(row[0]),row[1]) if row else ({},0)
         split=normalized(con)
         if split:
+            upgrade_entities(con)
             data=read_fields(con,folder)
         identify(data)
         current = dict(folder=folder, revision=revision, data=data)
@@ -128,6 +130,8 @@ def normalized(db):
 
 
 def write_fields(db,folder,changes,revision,origin,previous=None):
+    if desk_entities.enabled(db):
+        changes,previous=desk_entities.write(db,folder,changes,previous or {},revision)
     for key,value in changes.items():
         rows=[('',-1,value)]
         if key in SEQUENCES:
@@ -155,7 +159,7 @@ def write_fields(db,folder,changes,revision,origin,previous=None):
                 VALUES(?,?,?,?,?)''',(folder,key,revision,json.dumps(value,ensure_ascii=False),origin))
 
 
-def read_fields(db,folder):
+def read_fields(db,folder,*,related=True):
     result={}
     for key,pos,body in db.execute('''SELECT field,position,body FROM desk_fields
             WHERE folder=? ORDER BY field,position''',(folder,)):
@@ -166,7 +170,41 @@ def read_fields(db,folder):
                 result[key].append(json.loads(body))
         else:
             result[key]=json.loads(body)
-    return result
+    return desk_entities.read(db,folder,result) if related and desk_entities.enabled(db) else result
+
+
+def upgrade_entities(db):
+    if desk_entities.enabled(db):
+        return
+    desk_entities.create(db)
+    for folder,revision in db.execute("SELECT folder,revision FROM workspace").fetchall():
+        data=read_fields(db,folder,related=False)
+        identify(data)
+        fields,_=desk_entities.write(db,folder,{k:v for k,v in data.items() if k in ('quotes','cards','lesson')},
+                                     {},revision)
+        for key in ('quotes','cards'):
+            db.executemany("UPDATE desk_fields SET body=? WHERE folder=? AND field=? AND entry=?",
+                           [(json.dumps(entry,ensure_ascii=False),folder,key,entry['entryId'])
+                            for entry in fields.get(key,[])])
+        if 'lesson' in fields:
+            db.execute("UPDATE desk_fields SET body=? WHERE folder=? AND field='lesson'",
+                       (json.dumps(fields['lesson'],ensure_ascii=False),folder))
+        if read_fields(db,folder)!=data:
+            raise ValueError('Не совпадают связанные записи тетради после переноса.')
+    db.execute('CREATE TABLE IF NOT EXISTS desk_migrations(version INTEGER, applied INTEGER DEFAULT (unixepoch()))')
+    db.execute('INSERT INTO desk_migrations(version) VALUES(3)')
+
+
+def history(request):
+    folder,quote=request.get('folder'),request.get('quote')
+    if not isinstance(folder,str) or not isinstance(quote,str):
+        raise ValueError('Выберите цитату.')
+    with engine.database() as db:
+        if not desk_entities.enabled(db):
+            return {'versions':[]}
+        rows=db.execute("""SELECT revision,body FROM desk_translation_history
+            WHERE folder=? AND quote=? ORDER BY revision DESC LIMIT 50""",(folder,quote))
+        return {'versions':[dict(revision=rev,**json.loads(body)) for rev,body in rows]}
 
 
 def convert(db,rollback):
@@ -180,6 +218,7 @@ def convert(db,rollback):
         db.execute('''CREATE TABLE IF NOT EXISTS document_revisions(
             folder TEXT REFERENCES workspace(folder),field TEXT,revision INTEGER,
             body TEXT,origin TEXT,changed INTEGER DEFAULT (unixepoch()),PRIMARY KEY(folder,field,revision))''')
+        desk_entities.create(db)
     for folder,raw,revision in db.execute('SELECT folder,data,revision FROM workspace').fetchall():
         if rollback:
             data=read_fields(db,folder)
@@ -191,9 +230,12 @@ def convert(db,rollback):
             if read_fields(db,folder)!=data:
                 raise ValueError('Не совпадают поля тетради после переноса.')
     if rollback:
+        if desk_entities.enabled(db):
+            for table in ('desk_translations','desk_attempts','desk_lessons'):
+                db.execute('DROP TABLE '+table)
         db.execute('DROP TABLE desk_fields')
     db.execute('CREATE TABLE IF NOT EXISTS desk_migrations(version INTEGER, applied INTEGER DEFAULT (unixepoch()))')
-    db.execute('INSERT INTO desk_migrations(version) VALUES(?)',(1 if rollback else 2,))
+    db.execute('INSERT INTO desk_migrations(version) VALUES(?)',(1 if rollback else 3,))
     if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or db.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('Не пройдена проверка целостности.')
 

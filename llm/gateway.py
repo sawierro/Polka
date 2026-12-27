@@ -8,7 +8,7 @@ from .contracts import Failure, Status
 import hashlib
 import secrets
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 
 @dataclass
@@ -20,6 +20,20 @@ class Operation:
     remaining: int = 512000
     output: int = 64000
     lock: Lock = field(default_factory=Lock)
+
+
+budget_id = ContextVar("budget_id",default=None)
+
+
+@contextmanager
+def shared_budget(key):
+    if key is not None and (not isinstance(key,str) or not 1<=len(key)<=128):
+        raise ValueError("Неверный ID общего бюджета.")
+    token=budget_id.set(key)
+    try:
+        yield
+    finally:
+        budget_id.reset(token)
 
 
 current = ContextVar("operation",default=None)
@@ -53,13 +67,61 @@ def log(status):
 local_slot=Lock()
 
 
+def update_budget(db, size=0, output=0, *, send=False):
+    key=budget_id.get()
+    if key is None:
+        return float('inf')
+    db.execute("""CREATE TABLE IF NOT EXISTS generation_budgets(
+        id TEXT PRIMARY KEY, expires REAL, calls INTEGER, input INTEGER, output INTEGER)""")
+    db.execute("INSERT OR IGNORE INTO generation_budgets VALUES(?,?,0,0,0)",(key,time()+1800))
+    expires,calls,consumed,reserved=db.execute(
+        "SELECT expires,calls,input,output FROM generation_budgets WHERE id=?",(key,)).fetchone()
+    remaining=expires-time()
+    if send:
+        if remaining<=0 or calls>=64 or consumed+size>512000 or reserved+output>64000:
+            raise Failure(Status.LIMIT,"Исчерпан общий бюджет операции.")
+        db.execute("UPDATE generation_budgets SET calls=calls+1,input=input+?,output=output+? WHERE id=?",
+                   (size,output,key))
+    return remaining
+
+
+def budget_time():
+    if budget_id.get() is None:
+        return float('inf')
+    from . import jobs
+    with jobs.transaction() as db:
+        return update_budget(db)
+
+
+def continue_budget():
+    """An explicit resume after an interruption opens a time window with the same quota."""
+    budget_time()
+    from . import jobs
+    with jobs.transaction() as db:
+        now=time()
+        db.execute("UPDATE generation_budgets SET expires=? WHERE id=? AND expires<=?",
+                   (now+1800,budget_id.get(),now))
+
+
 def sent():
     from . import jobs
+    state=attempt.get()
     job=jobs.active.get()
-    if job:
-        job.update("delivery='UNKNOWN',calls=calls+1",())
-    if attempt.get() is not None:
-        attempt.get()["delivery"]="UNKNOWN"
+    if job or (state is not None and budget_id.get() is not None):
+        while True:
+            jobs.checkpoint()
+            with jobs.transaction() as db:
+                if job:
+                    changed=db.execute("""UPDATE generation_jobs SET delivery='UNKNOWN',calls=calls+1
+                        WHERE id=? AND generation=? AND status='running' AND expires>=?""",
+                        (job.key,job.generation,time()))
+                    if not changed.rowcount:
+                        continue
+                if state is not None:
+                    update_budget(db,state["input_bound"],state["output_bound"] or 0,send=True)
+                break
+    if state is not None:
+        state["delivery"]="UNKNOWN"
         log("SENT")
 
 
@@ -96,7 +158,7 @@ def call(provider,prompt,timeout,adapter,*,output=None):
     try:
         if not allowed:
             log("LIMIT")
-            raise ValueError("Исчерпан лимит операции. Уменьшите объём материалов.")
+            raise Failure(Status.LIMIT,"Исчерпан лимит операции. Уменьшите объём материалов.")
         log("START")
         job=jobs.active.get()
         version=hashlib.sha256(json.dumps([1,provider,prompt],sort_keys=True).encode()).hexdigest()
@@ -112,15 +174,18 @@ def call(provider,prompt,timeout,adapter,*,output=None):
                 try:
                     jobs.checkpoint()
                     remaining=op.deadline-monotonic()
+                    available=budget_time()
+                    if available>0:
+                        remaining=min(remaining,available)
                     if remaining<=0:raise TimeoutError()
                     result=adapter(min(timeout,remaining))
                 finally:
                     local_slot.release()
             else:
-                result=adapter(min(timeout,remaining))
-            jobs.checkpoint()
+                result=adapter(min(timeout,remaining,max(.01,budget_time())))
             if job and provider!="ollama":
                 job.record(number,version,result)
+            jobs.checkpoint()
         except Exception as exc:
             state["duration"]=monotonic()-start
             status=Status.INVALID

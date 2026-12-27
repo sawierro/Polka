@@ -74,3 +74,27 @@ class Migration(unittest.TestCase):
         after=store.workspace({'folder':''})[0]['data']
         self.assertEqual(after['turns'],[added,old,first])
         self.assertEqual(after['searches'],[])
+
+    def test_related_rows_roundtrip_and_translation_history(self):
+        store.migrate()
+        loaded=store.workspace({'folder':''})[0]
+        quote=loaded['data']['quotes'][0]
+        card=loaded['data']['cards'][0]
+        footer=dict(id='session',original='Задача')
+        attempts=[dict(id='a',score=.5),dict(id='b',score=1)]
+        changes=dict(quotes=[dict(quote,translation='Вторая версия')],
+                     cards=[dict(card,attempts=attempts)],lesson=footer)
+        request=dict(folder='',operation='related',expected_revision=0,changes=changes)
+        self.assertEqual(store.workspace(request)[1],200)
+        request=dict(folder='',operation='attempt',expected_revision=1,
+                     changes={'cards':[dict(card,attempts=attempts[:1])]})
+        store.workspace(request)
+        with engine.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM desk_attempts").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT revision FROM desk_fields WHERE field='cards' AND position=0").fetchone()[0],1)
+        self.assertEqual([v['translation'] for v in store.history(
+            {'folder':'','quote':quote['entryId']})['versions']],['Вторая версия','Правка'])
+        normalized=store.workspace({'folder':''})[0]
+        self.assertEqual(normalized['data']['lesson'],footer)
+        store.migrate(rollback=True)
+        self.assertEqual(store.workspace({'folder':''})[0],normalized)

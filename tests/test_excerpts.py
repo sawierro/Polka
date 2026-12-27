@@ -43,6 +43,8 @@ class ContextTests(unittest.TestCase):
                 seen.update(part['source'] for part in data['parts'])
                 response={'notes':[{'id':part['id'],'quote':part['passage'][:12],
                                     'text':'Сводка фрагмента '+str(part['source']-1)+'.', 'topic':'Учебник'} for part in data['parts']]}
+            elif 'claims' in data:
+                response={'checks':[{'id':claim['id'],'verdict':'supported'} for claim in data['claims']]}
             elif 'subjects' in data:
                 response={'sections':[{'heading':'Общий ход рассуждений',
                                        'ids':[note['id'] for note in data['subjects']]}]}
@@ -74,10 +76,10 @@ class ContextTests(unittest.TestCase):
         ]
         unsupported={'paragraphs':[{'ids':[1,2],'text':'Оба опыта заняли 99 минут.'}]}
         supported={'paragraphs':[{'ids':[1,2],'text':'Время отличалось: 5 и 7 минут.'}]}
-        with patch.object(synthesis,'ask',side_effect=[unsupported,supported]) as ask:
+        with patch.object(synthesis,'ask',side_effect=[unsupported,supported,{'checks':[{'id':0,'verdict':'supported'}]}]) as ask:
             result=synthesis.chapter_paragraphs(engine.CHAT,'Время','Опыт',group,'','complete',[],[])
-        self.assertEqual(result,[('Время отличалось: 5 и 7 минут.',[1,2])])
-        self.assertEqual(ask.call_count,2)
+        self.assertEqual(result,[('Время отличалось: 5 и 7 минут.',[1,2],[1,2])])
+        self.assertEqual(ask.call_count,3)
 
     def test_bad_evidence_uses_literal_excerpt(self):
         part={'id':1,'source':1,'passage':'Результат скана: 30 минут. Строка OCR с ошибкой.'}
