@@ -59,3 +59,6 @@ for(const [local,remote] of [[manual,auto],[auto,manual]]){
  assert.equal(q.alignment.length,0);
 }
 assert.equal(mergeQuotes(auto,{...original,translationRun:'new'})[0].translation,'A');
+const turns=[{entryId:'a',text:'large'},{entryId:'b',text:'small'}];
+const patch=sandbox.workspacePatch({turns},{turns:[turns[0],{...turns[1],text:'changed'}]});
+assert.equal(JSON.stringify(patch),JSON.stringify({changes:{},lists:{turns:{upsert:[{entryId:'b',text:'changed'}]}}}));

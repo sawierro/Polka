@@ -870,6 +870,22 @@ function mergeDesk(base,mine,theirs,choose){
  }
  return merge(base,mine,theirs,'');
 }
+function workspacePatch(base,live){
+ const changes={},lists={};
+ for(const [key,value] of Object.entries(live)){
+  if(JSON.stringify(base[key])===JSON.stringify(value))continue;
+  if(!['quotes','cards','turns','searches'].includes(key)){
+   changes[key]=value;
+   continue;
+  }
+  const old=new Map(base[key].map(item=>[item.entryId,item]));
+  const upsert=value.filter(item=>JSON.stringify(old.get(item.entryId))!==JSON.stringify(item));
+  const order=value.map(item=>item.entryId);
+  lists[key]={upsert};
+  if(JSON.stringify(order)!==JSON.stringify([...old.keys()]))lists[key].order=order;
+ }
+ return {changes,lists};
+}
 function defaults(data){
  return {searches:[],quotes:[],turns:[],entries:{},cards:[],english:true,...data};
 }
@@ -914,14 +930,16 @@ async function flushDesk(s){
  try{
   while(true){
    if(!s.pending){
-    const changes=Object.fromEntries(Object.entries(s.live).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(s.base[k])));
-    if(!Object.keys(changes).length)break;
-    s.pending=structuredClone({folder:s.folder,changes,operation:crypto.randomUUID(),expected_revision:s.revision});
+    const {changes,lists}=workspacePatch(s.base,s.live);
+    if(!Object.keys(changes).length&&!Object.keys(lists).length)break;
+    s.pending=structuredClone({folder:s.folder,changes,lists,operation:crypto.randomUUID(),expected_revision:s.revision});
+    s.after=structuredClone(s.live);
    }
    try{
     const reply=await call('workspace',s.pending);
     s.revision=reply.revision;
-    Object.assign(s.base,s.pending.changes);
+    s.base=s.after;
+    s.after=null;
     s.pending=null;
     s.saved=true;
    }catch(e){

@@ -6,8 +6,42 @@ import uuid
 import engine
 
 
+SEQUENCES=('quotes','cards','turns','searches')
+
+
+def keyed(entries):
+    if not isinstance(entries,list):
+        raise ValueError('Ожидался список записей.')
+    result={}
+    for entry in entries:
+        key=entry.get('entryId') if isinstance(entry,dict) else None
+        if not isinstance(key,str) or not key or key in result:
+            raise ValueError('Отсутствует или повторяется ID записи.')
+        result[key]=entry
+    return result
+
+
+def apply_patches(data,request):
+    changes=dict(request['changes'])
+    patches=request.get('lists',{})
+    if not isinstance(patches,dict) or changes.keys() & patches.keys():
+        raise ValueError('Неоднозначное изменение списка.')
+    for field,patch in patches.items():
+        if field not in SEQUENCES or not isinstance(patch,dict):
+            raise ValueError('Неизвестный список тетради.')
+        by_id=keyed(data.get(field,[]))
+        updates=keyed(patch.get('upsert'))
+        by_id.update(updates)
+        order=patch.get('order',list(by_id))
+        if (not isinstance(order,list) or not all(isinstance(k,str) for k in order)
+                or len(set(order))!=len(order) or not updates.keys()<=set(order)<=by_id.keys()):
+            raise ValueError('Неверный порядок записей тетради.')
+        changes[field]=[by_id[key] for key in order]
+    return changes
+
+
 def identify(data):
-    for name in ('quotes', 'cards', 'turns', 'searches'):
+    for name in SEQUENCES:
         for index, item in enumerate(data.get(name, [])):
             item.setdefault('entryId', str(uuid.uuid5(uuid.NAMESPACE_URL, f'{name}/{index}')))
 
@@ -67,8 +101,10 @@ def workspace(request):
             return dict(folder=folder,revision=previous[1]), 200
         if expected != revision:
             return dict(current,error='Тетрадь изменилась'), 409
+        changes=apply_patches(data,request)
         if 'quotes' in changes:
             verify_translations(data.get('quotes',[]),changes['quotes'])
+        previous={k:data.get(k,[]) for k in changes if k in SEQUENCES}
         data.update(changes)
         identify(data)
         raw = (row[0] if row else "{}") if split else json.dumps(data,ensure_ascii=False)
@@ -82,7 +118,7 @@ def workspace(request):
         if not written.rowcount:
             return current, 409
         if split:
-            write_fields(con,folder,changes,revision+1,'user')
+            write_fields(con,folder,changes,revision+1,'user',previous)
         con.execute('INSERT INTO workspace_ops VALUES(?,?,?,?)',(folder,op,fingerprint,revision+1))
         return dict(folder=folder,revision=revision+1), 200
 
@@ -91,16 +127,29 @@ def normalized(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_fields'").fetchone() is not None
 
 
-def write_fields(db,folder,changes,revision,origin):
+def write_fields(db,folder,changes,revision,origin,previous=None):
     for key,value in changes.items():
-        db.execute('DELETE FROM desk_fields WHERE folder=? AND field=?',(folder,key))
-        sequence=key in ('quotes','turns','cards','searches')
-        rows=[('',-1,None)] if sequence else [('',-1,value)]
-        if sequence:
-            rows.extend((obj['entryId'],index,obj) for index,obj in enumerate(value))
-        db.executemany('''INSERT INTO desk_fields(folder,field,entry,position,body,revision,origin)
-            VALUES(?,?,?,?,?,?,?)''',[(folder,key,entry,index,json.dumps(item,ensure_ascii=False),revision,origin)
-                                      for entry,index,item in rows])
+        rows=[('',-1,value)]
+        if key in SEQUENCES:
+            old=keyed((previous or {}).get(key,[]))
+            new=keyed(value)
+            if not old or list(old)!=list(new):
+                db.execute('DELETE FROM desk_fields WHERE folder=? AND field=? AND entry NOT IN (SELECT value FROM json_each(?))',
+                           (folder,key,json.dumps(['',*new])))
+                # Avoid unique-position collisions while moving surviving rows.
+                db.execute('UPDATE desk_fields SET position=-position-2 WHERE folder=? AND field=? AND position>=0',
+                           (folder,key))
+                db.execute("INSERT OR IGNORE INTO desk_fields(folder,field,entry,position,body,revision,origin) VALUES(?,?,'',-1,'null',?,?)",
+                           (folder,key,revision,origin))
+                db.executemany('UPDATE desk_fields SET position=? WHERE folder=? AND field=? AND entry=?',
+                               [(i,folder,key,k) for i,k in enumerate(new) if k in old])
+            rows=[(k,i,item) for i,(k,item) in enumerate(new.items()) if old.get(k)!=item]
+        db.executemany("""INSERT INTO desk_fields(folder,field,entry,position,body,revision,origin)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(folder,field,entry) DO UPDATE SET
+            position=excluded.position,body=excluded.body,revision=excluded.revision,
+            origin=excluded.origin,changed=unixepoch()""",
+            [(folder,key,entry,index,json.dumps(item,ensure_ascii=False),revision,origin)
+             for entry,index,item in rows])
         if key in ('draft','plan','report'):
             db.execute('''INSERT OR IGNORE INTO document_revisions(folder,field,revision,body,origin)
                 VALUES(?,?,?,?,?)''',(folder,key,revision,json.dumps(value,ensure_ascii=False),origin))
