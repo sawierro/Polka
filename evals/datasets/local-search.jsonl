@@ -1,0 +1,24 @@
+{"id": "b00", "body": "Вода превращается в лёд при охлаждении до температуры замерзания.", "dev": "При каком условии жидкость становится льдом?", "holdout": "Когда замерзает вода?"}
+{"id": "b01", "body": "В клетках зелёных растений свет помогает образовать сахара из углекислого газа и воды.", "dev": "Как растения используют свет при фотосинтезе?", "holdout": "Из чего растение синтезирует сахар?"}
+{"id": "b02", "body": "У прямоугольника периметр равен удвоенной сумме соседних сторон.", "dev": "Как вычислить длину границы прямоугольника?", "holdout": "Правило расчёта периметра"}
+{"id": "b03", "body": "Книжный фонд библиотеки пополнили картами северного побережья.", "dev": "Какие карты приобрела библиотека?", "holdout": "Пополнение картографического фонда"}
+{"id": "b04", "body": "В архиве театра хранятся рукописные афиши зимних спектаклей.", "dev": "Где найти анонсы зимних постановок?", "holdout": "Афиши театра"}
+{"id": "b05", "body": "Медиана делит упорядоченный ряд наблюдений на две половины.", "dev": "Что находится в середине отсортированной выборки?", "holdout": "Медиана и упорядочение"}
+{"id": "b06", "body": "Отрицательное ускорение направлено против выбранной положительной оси.", "dev": "Куда направлено ускорение со знаком минус?", "holdout": "Направление отрицательного ускорения"}
+{"id": "b07", "body": "Частота колебаний равна обратной величине периода.", "dev": "Как связаны период и число колебаний в секунду?", "holdout": "Обратная величина периода"}
+{"id": "b08", "body": "В столярной мастерской сосновые доски сушат перед изготовлением мебели.", "dev": "Что делают с древесиной до сборки шкафа?", "holdout": "Сушка досок"}
+{"id": "b09", "body": "Пассажиры проходят на платформу после проверки билетов.", "dev": "Что контролируют перед посадкой на поезд?", "holdout": "Вход на платформу"}
+{"id": "b10", "body": "Кора деревьев защищает ствол от перепадов температуры.", "dev": "Что защищает ствол при смене погоды?", "holdout": "Защитная функция коры"}
+{"id": "b11", "body": "Ветер переносит пыльцу между цветущими деревьями.", "dev": "Каким образом пыльца переходит с дерева на дерево?", "holdout": "Опыление ветром"}
+{"id": "b12", "body": "The wetland shelters migratory birds in autumn.", "dev": "Where do migrating birds find cover in fall?", "holdout": "Осеннее укрытие перелётных птиц"}
+{"id": "b13", "body": "When temperatures rise, steel rails expand and need space at their joints.", "dev": "Why leave a gap between railway tracks in summer?", "holdout": "Тепловое расширение рельсов"}
+{"id": "b14", "body": "A baker uses yeast to make dough rise before baking bread.", "dev": "What makes the bread dough expand?", "holdout": "Зачем пекарю дрожжи?"}
+{"id": "b15", "body": "The museum restores old photographs with damaged edges.", "dev": "Who repairs torn historical pictures?", "holdout": "Реставрация старых фотографий"}
+{"id": "b16", "body": "Each planet travels around its star in an elliptical orbit.", "dev": "What shape is the path of a planet?", "holdout": "Орбита планеты вокруг звезды"}
+{"id": "b17", "body": "An orchestra follows the conductor to stay in time.", "dev": "Who sets the tempo for musicians?", "holdout": "Роль дирижёра в оркестре"}
+{"id": "b18", "body": "The librarian assigns shelf numbers to rare manuscripts.", "dev": "How are old handwritten books located on shelves?", "holdout": "Размещение рукописей в библиотеке"}
+{"id": "b19", "body": "A ferry connects two shores of the river during the summer.", "dev": "How can people cross the river by boat?", "holdout": "Паром между берегами"}
+{"id": "b20", "body": "The laboratory weighs samples on a calibrated balance.", "dev": "How is the mass of a specimen determined?", "holdout": "Взвешивание образцов в лаборатории"}
+{"id": "b21", "body": "The atmosphere scatters sunlight and makes the sky appear blue.", "dev": "Why is the daytime sky blue?", "holdout": "Рассеяние солнечного света в атмосфере"}
+{"id": "b22", "body": "The astronomer measures distances to nearby stars using parallax.", "dev": "How can we tell how far away a nearby star is?", "holdout": "Измерение расстояний методом параллакса"}
+{"id": "b23", "body": "A doctor uses a stethoscope to listen to heart sounds.", "dev": "What instrument detects heartbeats?", "holdout": "Чем врач слушает сердце?"}
