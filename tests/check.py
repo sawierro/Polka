@@ -300,4 +300,82 @@ class Tests(unittest.TestCase):
                 q=post('search',http.key,json.dumps({'q':'дисперсия'}).encode())
                 self.assertGreater(len(q['items']),0)
             finally:http.shutdown()
+    def test_t01_loopback(self):
+        from unittest.mock import patch
+        requests=[]
+        class Fixture(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+
+            def do_POST(self):
+                requests.append(self.path)
+                self.rfile.read(int(self.headers['Content-Length']))
+                code, payload = self.server.case
+                self.send_response(code)
+                if code == 307:
+                    self.send_header('Location', '/unexpected')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        with ThreadingHTTPServer(('127.0.0.1',0),Fixture) as server:
+            allowed_ports.add(server.server_address)
+            self.addCleanup(allowed_ports.discard,server.server_address)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                with patch.object(e,'OLLAMA',f'http://127.0.0.1:{server.server_port}/'):
+                    limit=24<<20
+                    for code,payload in [(429,b''),(503,b''),(307,b''),(200,b'\xff'),(200,b'{"a":')]:
+                        server.case=code,payload
+                        with self.subTest(code=code,payload=payload), self.assertRaises(ValueError):
+                            e.ollama('chat',{'model':'fixture'})
+                    for delta in (-1,0,1):
+                        server.case=200,b'{}'+b' '*(limit+delta-2)
+                        if delta>0:
+                            with self.assertRaises(ValueError):
+                                e.ollama('chat',{})
+                        else:
+                            self.assertEqual(e.ollama('chat',{}),{})
+                    self.assertEqual(requests,['/chat']*8)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_t02_search_limits(self):
+        from unittest.mock import patch
+        with app.server() as server, patch.object(e,'retrieval',wraps=e.retrieval) as search:
+            allowed_ports.add(server.server_address)
+            self.addCleanup(allowed_ports.discard,server.server_address)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                for headers,body,status in [
+                    ({'Host':'invalid'}, {}, 403), ({'Origin':'https://example.org'}, {}, 403),
+                    ({'X-Shelf':''}, {}, 403), ({}, {'q':'ю'*749}, 200), ({}, {'q':'ю'*750}, 200),
+                    ({}, {'q':'ю'*751}, 400), ({}, {'q':' '}, 400), ({}, {'ids':[True]}, 400),
+                    ({}, {'ids':[1]*9999}, 200), ({}, {'ids':[1]*10000}, 200),
+                    ({}, {'ids':[1]*10001}, 400), ({}, {'ids':[999999]}, 200),
+                    ({}, {'ids':[], 'scoped':True}, 200)
+                ]:
+                    with self.subTest(headers=list(headers), fields=list(body), status=status):
+                        search.reset_mock()
+                        req=urllib.request.Request('http://'+server.host+'/search',
+                            data=json.dumps(dict({'q':'variance'},**body)).encode(),
+                            headers={'X-Shelf':server.key,**headers})
+                        if status==200:
+                            with urllib.request.urlopen(req,timeout=10) as response:
+                                self.assertEqual(response.status,200)
+                                result=json.load(response)
+                            self.assertEqual(search.call_count,1)
+                            if body.get('scoped') or body.get('ids')==[999999]:
+                                self.assertEqual(result['items'],[])
+                        else:
+                            with self.assertRaises(urllib.error.HTTPError) as failure:
+                                urllib.request.urlopen(req,timeout=10)
+                            self.assertEqual(failure.exception.code,status)
+                            search.assert_not_called()
+            finally:
+                server.shutdown()
+                thread.join()
 if __name__=='__main__':unittest.main(verbosity=2)
