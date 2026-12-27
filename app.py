@@ -30,7 +30,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host')!=self.server.host:return self.denied()
         addr=urlsplit(self.path)
-        paths={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/reader.js':('reader.js','text/javascript'),'/cloud.js':('cloud.js','text/javascript'),'/style.css':('style.css','text/css')}
+        paths={'/':('index.html','text/html'),'/help.js':('help.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/reader.js':('reader.js','text/javascript'),'/cloud.js':('cloud.js','text/javascript'),'/style.css':('style.css','text/css')}
         if addr.path=='/favicon.ico':
             self.send_response(204)
             self.end_headers()
@@ -124,7 +124,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data({'error':message+' · '+code[:8],'operation':code,'status':getattr(ex,'status','INVALID')},code=400)
 
     def dispatch(self,d):
-        if self.path=='/diagnostics':
+        if self.path in ('/help','/help-index'):
+            import help_chat
+            result=help_chat.catalog() if self.path=='/help-index' else help_chat.ask(d.get('question'))
+        elif self.path=='/diagnostics':
             result={'events':gateway.diagnostics(d.get('operation'))}
         elif self.path=='/cloud':
             import cloud_cli

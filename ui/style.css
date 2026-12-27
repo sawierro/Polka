@@ -232,3 +232,20 @@ input[type=checkbox]{accent-color:#097fe8}
 
 #cloudBooks{font-size:13px}
 #logPreview{max-height:18rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+
+#helpOpen{color:#246396;border:1px solid var(--line,#ddd);margin-left:auto;order:5}
+#helpChat[open]{display:flex;flex-direction:column;gap:16px;width:min(470px,94vw);height:min(590px,90dvh);padding:18px;border-radius:12px}
+#helpChat header,#helpForm{display:flex;align-items:center;gap:8px}
+#helpTitle{line-height:1.3;margin-right:auto;font-size:18px;font-weight:600}
+#helpClose{font-size:22px}
+#helpLog{position:relative;overflow:auto;flex:1;overflow-wrap:anywhere;line-height:1.55}
+#helpLog p{white-space:pre-wrap;margin:8px 0}
+#helpLog .helpUser{background:#f1f1ef;padding:8px 12px;border-radius:8px;width:fit-content;margin:18px 0 12px auto}
+#helpLog summary{font-weight:600;cursor:pointer;color:#166bb3;padding:6px 0}
+#helpQuery{min-width:0;flex:1;border:1px solid var(--line);padding:9px;border-radius:7px;background:white}
+@media(max-width:500px){#helpChat[open]{padding:12px}#helpForm .primary{padding:10px}#helpChat header button{padding:5px}}
+#helpTopics summary{cursor:pointer;color:var(--muted);font-size:14px}
+#helpIndex{overflow:auto;max-height:30dvh}
+#helpIndex button{display:block;width:100%;text-align:left;font-size:14px}
+
+#helpChat{box-sizing:border-box}#helpChat h2{margin:0 auto 0 0}#helpLog section{margin-bottom:14px}#helpChat summary{cursor:pointer}#helpLog{min-height:60px}#helpChat button:focus-visible{outline:2px solid #097fe8}

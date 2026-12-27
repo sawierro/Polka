@@ -166,6 +166,25 @@ class Browser(unittest.TestCase):
         expect(tab.locator('#pages')).to_contain_text('Цитаты')
         return tab
 
+    def test_help(self):
+        import help_chat
+        tab=self.tab()
+        tab.set_viewport_size(dict(width=390,height=750))
+        tab.locator('#helpOpen').click()
+        log=tab.locator('#helpLog')
+        expect(log).to_have_text('просто напиши что ты хочешь сделать')
+        tab.locator('#helpTopics summary').click()
+        tab.locator('#helpIndex').get_by_text('Облачные модели',exact=True).click()
+        expect(log).to_contain_text('claude auth login')
+        with patch.object(help_chat,'ask',return_value={'articles':[]}):
+            tab.fill('#helpQuery','Как приготовить борщ?')
+            tab.press('#helpQuery','Enter')
+            expect(log).to_contain_text('Уточните')
+        tab.click('#helpClear')
+        expect(log.locator('section')).to_have_count(0)
+        tab.keyboard.press('Escape')
+        expect(tab.locator('#helpChat')).to_be_hidden()
+
     def test_two_tabs(self):
         a,b=self.tab(),self.tab()
         a.locator('#pages').get_by_text('Редактор').click()

@@ -26,7 +26,7 @@
 </aside>
 <div id="shade"></div>
 <main><div class="wrap">
-<div class="top"><button id="open" class="mobile">Книги и заметки</button><div id="scope" aria-live="polite"></div><button id="new" hidden>Новый поиск</button></div>
+<div class="top"><button type="button" id="helpOpen" aria-haspopup="dialog">Помощь</button><button id="open" class="mobile">Книги и заметки</button><div id="scope" aria-live="polite"></div><button id="new" hidden>Новый поиск</button></div>
 <h1>Поиск по книгам</h1>
 <details id="desk"><summary>Рабочая тетрадь</summary>
 <div id="saveStatus" role="status"></div><div id="pages"></div><div id="sheet"></div></details>
@@ -205,4 +205,9 @@
 <p id="cloudSettingsStatus" role="status"></p>
 <button id="cloudSettingsSave" type="button" class="primary">Сохранить</button>
 </dialog>
-<div id="originalTip" role="tooltip" hidden></div></body></html>
+<div id="originalTip" role="tooltip" hidden></div><dialog id="helpChat" aria-labelledby="helpTitle">
+<header><h2 id="helpTitle">Помощь по Полке</h2><button id="helpClear">Очистить</button><button id="helpClose" aria-label="Закрыть помощь">×</button></header>
+<details id="helpTopics"><summary>Все разделы справки</summary><div id="helpIndex"></div></details>
+<div id="helpLog" role="log" aria-live="polite"></div>
+<form id="helpForm"><input id="helpQuery" aria-label="Вопрос о Полке" placeholder="Как сохранить цитату?" maxlength="500" required autocomplete="off"><button class="primary">Спросить</button></form>
+</dialog><script defer src="/help.js"></script></body></html>
