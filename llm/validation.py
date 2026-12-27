@@ -23,13 +23,21 @@ def strict_json(value):
     return json.loads(value,object_pairs_hook=unique_object,parse_constant=invalid_constant)
 
 
+class EmptyArray(ValueError):
+    """An otherwise valid structured response needs more items."""
+
+
 def validate(value,schema):
     kind = schema['type']
     if type(value) is not {'array':list,'object':dict,'integer':int,'boolean':bool,'string':str}[kind]:
         raise ValueError('Неверный тип ответа модели')
     if 'enum' in schema and value not in schema['enum']:
         raise ValueError('Недопустимое значение ответа')
+    if kind=='string' and len(value)>schema.get('maxLength',len(value)):
+        raise ValueError('Слишком длинная строка ответа')
     if kind == 'array':
+        if len(value)<schema.get('minItems',0):
+            raise EmptyArray('Недостаточно элементов')
         if len(value)>schema.get('maxItems',1000):
             raise ValueError('Слишком много элементов')
         for item in value:

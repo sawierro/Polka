@@ -467,6 +467,10 @@ def lexical(con,query,ids):
         ranks.append(((-row['score']+.01)*factor,row['id']))
     return [i for _,i in sorted(ranks,reverse=True)]
 
+# Only normalized Potion vectors enter this ranking. Absolute similarity is lost after fusion.
+MIN_SIMILARITY = 0.20
+
+
 def vector_search(con,q,ids,model):
     import heapq
     clause,args=scope(ids,'c')
@@ -488,7 +492,7 @@ def vector_search(con,q,ids,model):
                 for r in rows:
                     v=array('f');v.frombytes(r['vec'])
                     yield (sum(a*b for a,b in zip(vec,v)),r['id'])
-    return [i for _,i in heapq.nlargest(150,scores())]
+    return [i for similarity,i in heapq.nlargest(150,scores()) if similarity>=MIN_SIMILARITY]
 
 def is_reference_list(body):
     # Page numbers alone are unreliable across PDF editions. Look for dotted leaders
@@ -521,13 +525,21 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
         if semantic:
             try:
                 model=embedding_version()
-                if model:vec=vector_search(con,q,ids,model)
-                if vec:
-                    clause,args=scope(ids,'c')
-                    unindexed=con.execute('SELECT 1 FROM chunks c LEFT JOIN vec v ON c.id=v.id AND v.model=? WHERE v.id IS NULL'+clause+' LIMIT 1',[model]+args).fetchone()
-                    if unindexed:warn='Часть книг пока доступна только по словам. Обнови смысловой индекс.'
-                if not vec:warn='Смысловой поиск недоступен для этой подборки. Использован поиск по словам.'
-                else:mode='По словам и смыслу'
+                clause,args=scope(ids,'c')
+                if model:
+                    vec=vector_search(con,q,ids,model)
+                indexed=vec or (model and con.execute(
+                    'SELECT 1 FROM chunks c JOIN vec v ON c.id=v.id WHERE v.model=?'+clause+' LIMIT 1',
+                    [model]+args).fetchone())
+                if indexed:
+                    mode='По словам и смыслу'
+                    unindexed=con.execute(
+                        'SELECT 1 FROM chunks c LEFT JOIN vec v ON c.id=v.id AND v.model=? WHERE v.id IS NULL'
+                        +clause+' LIMIT 1',[model]+args).fetchone()
+                    if unindexed:
+                        warn='Часть книг пока доступна только по словам. Обнови смысловой индекс.'
+                else:
+                    warn='Смысловой поиск недоступен для этой подборки. Использован поиск по словам.'
             except Exception as ex:warn='Ошибка смыслового поиска. Использован поиск по словам. '+str(ex)[:170]
         rank={}
         for seq,weight in [(lex,1),(vec,1.15),(precise,2.4)]:

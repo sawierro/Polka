@@ -68,7 +68,9 @@ class Browser(unittest.TestCase):
         engine.index()
         tab=self.tab()
         tab.locator('#query').fill('Synthetic')
-        tab.locator('#compare').click()
+        compare=tab.locator('#compare')
+        expect(compare).to_be_enabled(timeout=15000)
+        compare.click(timeout=15000)
         rows=tab.locator('#answer tr')
         expect(rows).to_have_count(2)
         cards=tab.locator('#sources .source')
@@ -84,7 +86,9 @@ class Browser(unittest.TestCase):
     def test_empty_compare(self):
         tab=self.tab()
         tab.locator('#query').fill('zzzxxyyqqq')
-        tab.locator('#compare').click()
+        compare=tab.locator('#compare')
+        expect(compare).to_be_enabled(timeout=15000)
+        compare.click(timeout=15000)
         expect(tab.locator('#title')).to_have_text('Нет совпадений')
         expect(tab.locator('#summary')).to_be_hidden()
 
@@ -138,8 +142,7 @@ class Browser(unittest.TestCase):
                     raise ValueError('synthetic failure')
                 return json.dumps(dict(question='Какой источник?',reference='Synthetic book',
                                        criteria=['Тип'],quote='Synthetic book.'))
-            return json.dumps(dict(verdict='correct',score=1,correct_points=['c1'],missing_points=[],
-                                   errors=[],evidence=['quote_1'],feedback='Верно.'))
+            return json.dumps(dict(c1='met',feedback='Верно.'))
         self.enterContext(patch.object(study,'generate',side_effect=generate))
         tab=self.tab()
         tab.locator('#pages').get_by_text('Экзамен').click()
@@ -196,7 +199,9 @@ class Browser(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.shutdown)
         playwright=self.enterContext(sync_playwright())
-        self.browser=playwright.chromium.launch(executable_path=shutil.which('chromium'))
+        bundled=Path(__file__).resolve().parents[1]/'models/stable/Chrome-bin/chrome.exe'
+        binary=shutil.which('chromium') or (str(bundled) if bundled.is_file() else None)
+        self.browser=playwright.chromium.launch(executable_path=binary)
         self.addCleanup(self.browser.close)
         self.context=self.browser.new_context()
         self.errors=[]
@@ -210,10 +215,11 @@ class Browser(unittest.TestCase):
 
     def tab(self):
         tab=self.context.new_page()
+        tab.set_default_navigation_timeout(30000)
         tab.set_default_timeout(5000)
         tab.on('pageerror',lambda e:self.errors.append(str(e)))
         tab.goto('http://'+self.server.host+'/#'+self.server.key)
-        tab.locator('#modelSetupClose').click()
+        tab.locator('#modelSetupClose').click(timeout=30000)
         tab.locator('#desk summary').first.click()
         expect(tab.locator('#pages')).to_contain_text('Цитаты')
         return tab

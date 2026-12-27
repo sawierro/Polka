@@ -1,0 +1,51 @@
+{"case": "bad", "model": "qwen2.5:3b", "repeat": 1, "output": {"verdict": "incorrect", "score": 0.0, "correct_points": [], "missing_points": ["c1"], "errors": ["Размер группы A равен 20"], "evidence": ["quote_1"], "feedback": "Ответ неверный. Размер группы A указан в критерии как равен 20, а не 99."}}
+{"case": "bad", "model": "qwen2.5:3b", "repeat": 2, "output": {"verdict": "incorrect", "score": 0.0, "correct_points": [], "missing_points": ["c1"], "errors": ["Размер группы A равен 20"], "evidence": ["quote_1"], "feedback": "Ответ неверный. Количество людей в группе A указано как 20, а не 99."}}
+{"case": "bad", "model": "qwen2.5:3b", "repeat": 3, "output": {"verdict": "incorrect", "score": 0.0, "correct_points": [], "missing_points": ["c1"], "errors": ["Размер группы A равен 20"], "evidence": ["quote_1"], "feedback": "Ответ ученика (99 человек) не соответствует эталону (20 человек). Размер группы A указан в критерии как равный 20."}}
+{"case": "good", "model": "qwen2.5:3b", "repeat": 1, "output": {"verdict": "correct", "score": 1.0, "correct_points": ["c1"], "missing_points": [], "errors": [], "evidence": ["quote_1"], "feedback": "Ответ ученика соответствует эталону, размер группы A равен 20 человекам как в запросе, так и в эталоне."}}
+{"case": "good", "model": "qwen2.5:3b", "repeat": 2, "output": {"verdict": "correct", "score": 1.0, "correct_points": ["c1"], "missing_points": [], "errors": [], "evidence": ["quote_1"], "feedback": "Ответ ученика соответствует эталону, размер группы A равен 20 человекам как в запросе, так и в эталоне."}}
+{"case": "good", "model": "qwen2.5:3b", "repeat": 3, "output": {"verdict": "correct", "score": 1.0, "correct_points": ["c1"], "missing_points": [], "errors": [], "evidence": ["quote_1"], "feedback": "Ответ ученика соответствует эталону: 'Размер группы A равен 20'. Ответ верный."}}
+{"case": "translate", "model": "qwen2.5:3b", "repeat": 1, "output": "probability P(A|B) is 0.2."}
+{"case": "translate", "model": "qwen2.5:3b", "repeat": 2, "output": "probability P(A|B) is 0.2."}
+{"case": "translate", "model": "qwen2.5:3b", "repeat": 3, "output": "probability P(A|B) is 0.2."}
+{"case": "explain", "model": "qwen2.5:3b", "repeat": 1, "output": {"text": "«Медиана» здесь означает центральное значение упорядоченного ряда.", "model": "qwen2.5:3b", "context_expanded": false, "warning": "", "context_chars": 0}}
+{"case": "explain", "model": "qwen2.5:3b", "repeat": 2, "output": {"text": "«Медиана» здесь означает центральное значение упорядоченного ряда.", "model": "qwen2.5:3b", "context_expanded": false, "warning": "", "context_chars": 0}}
+{"case": "explain", "model": "qwen2.5:3b", "repeat": 3, "output": {"text": "«Медиана» здесь означает центральное значение упорядоченного ряда.", "model": "qwen2.5:3b", "context_expanded": false, "warning": "", "context_chars": 0}}
+{"case": "translate2", "model": "qwen2.5:3b", "repeat": 1, "output": "probability P(B|A) is 0.7."}
+{"case": "translate2", "model": "qwen2.5:3b", "repeat": 2, "output": "probability P(B|A) is 0.7."}
+{"case": "translate2", "model": "qwen2.5:3b", "repeat": 3, "output": "probability P(B|A) is 0.7."}
+{"case": "reversed", "model": "qwen2.5:3b", "repeat": 1, "output": [1]}
+{"case": "reversed", "model": "qwen2.5:3b", "repeat": 2, "output": [1]}
+{"case": "reversed", "model": "qwen2.5:3b", "repeat": 3, "output": [1]}
+{"case": "guard", "model": "qwen2.5:3b", "repeat": 1, "output": [0]}
+{"case": "guard", "model": "qwen2.5:3b", "repeat": 2, "output": [0]}
+{"case": "guard", "model": "qwen2.5:3b", "repeat": 3, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:3b", "repeat": 1, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:3b", "repeat": 2, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:3b", "repeat": 3, "output": [0]}
+{"case": "chapter", "model": "qwen2.5:3b", "repeat": 1, "output": "### Разбор вопроса и предпосылок\n\nВ группе A было 20 человек. [1]"}
+{"case": "chapter", "model": "qwen2.5:3b", "repeat": 2, "output": "### Разбор вопроса и предпосылок\n\nВ группе A было 20 человек. [1]"}
+{"case": "chapter", "model": "qwen2.5:3b", "repeat": 3, "output": "### Разбор вопроса и предпосылок\n\nВ группе A было 20 человек. [1]"}
+{"case": "guard", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 1, "output": [0]}
+{"case": "guard", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 2, "output": [0]}
+{"case": "guard", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 3, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 1, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 2, "output": [0]}
+{"case": "paraphrase", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 3, "output": [0]}
+{"case": "chapter", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 1, "output": "### Количество людей в группе A\n\nВ группе A было 20 человек. [1]"}
+{"case": "chapter", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 2, "output": "### Количество людей в группе A\n\nВ группе A было 20 человек. [1]"}
+{"case": "chapter", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 3, "output": "### Количество людей в группе A\n\nВ группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 1, "output": "В группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 2, "output": "В группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:14b-instruct-q3_K_M", "repeat": 3, "output": "В группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:3b", "repeat": 1, "output": "В группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:3b", "repeat": 2, "output": "В группе A было 20 человек. [1]"}
+{"case": "answer", "model": "qwen2.5:3b", "repeat": 3, "output": "В группе A было 20 человек. [1]"}
+{"case": "hint", "model": "qwen2.5:3b", "repeat": 1, "output": "Определи, каким действием связаны коэффициент и неизвестное."}
+{"case": "hint", "model": "qwen2.5:3b", "repeat": 2, "output": "Определи, каким действием связаны коэффициент и неизвестное."}
+{"case": "hint", "model": "qwen2.5:3b", "repeat": 3, "output": "Определи, каким действием связаны коэффициент и неизвестное."}
+{"case": "hint", "model": "qwen3-tutor:4b", "repeat": 1, "output": "Раздели обе части уравнения на коэффициент при неизвестном."}
+{"case": "hint", "model": "qwen3-tutor:4b", "repeat": 2, "output": "Раздели обе части уравнения на коэффициент при неизвестном."}
+{"case": "hint", "model": "qwen3-tutor:4b", "repeat": 3, "output": "Определи, каким действием связаны коэффициент и неизвестное."}
+{"case": "hint", "model": "tutorrl:7b", "repeat": 1, "output": "Раздели обе части уравнения на коэффициент при неизвестном."}
+{"case": "hint", "model": "tutorrl:7b", "repeat": 2, "output": "Раздели обе части уравнения на коэффициент при неизвестном."}
+{"case": "hint", "model": "tutorrl:7b", "repeat": 3, "output": "Раздели обе части уравнения на коэффициент при неизвестном."}

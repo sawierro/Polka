@@ -124,11 +124,11 @@ class TransportMatrix(unittest.TestCase):
                     data = dict(model=model, english=False, original='Условие', history=history,
                                 check=check, help=level, question='Мой шаг')
                     with self.subTest(model=model, check=check, level=level), \
-                         patch.object(study, 'generate', return_value='Шаг?') as generate, \
+                         patch.object(study, 'generate', return_value='{"hint":"Шаг?"}' if level=='4' else 'Шаг?') as generate, \
                          patch('hints.compose', return_value='Шаг?') as raw, \
                          patch.object(study, 'translate') as translate:
                         result = study.tutor(data)
-                        use_raw = model in study.TUTORS[:2] and level == '1'
+                        use_raw = model in study.TUTORS[:2] and level in ('1','4')
                         self.assertEqual((raw.call_count, generate.call_count), (int(use_raw), int(not use_raw)))
                         translate.assert_not_called()
                         messages = (raw if use_raw else generate).call_args.args[0]
@@ -257,3 +257,48 @@ class TransportMatrix(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'potion'):
                     help_chat.ask('Как читать?')
                 self.assertTrue(help_chat.catalog()['articles'])
+
+class LocalModelRegressions(unittest.TestCase):
+    def test_group_binding_precedes_verdict(self):
+        import synthesis
+        quote='В группе A было 20 человек. В группе B было 99 человек.'
+        claims=[dict(id=i,text=f'В группе A было {n} человек.',quotes=[quote])
+                for i,n in enumerate([99,20])]
+        with patch.object(synthesis,'ask',return_value={'checks':[dict(id=1,verdict='supported')]}) as judge:
+            self.assertEqual(synthesis.supported_claims(engine.CHAT,claims),{1})
+            judge.assert_not_called()
+            for claim in claims:
+                claim['text']=claim['text'].replace('было','насчитывалось')
+            self.assertEqual(synthesis.supported_claims(engine.CHAT,claims),{1})
+            self.assertEqual(judge.call_args.args[2]['claims'],[claims[1]])
+            self.assertEqual(judge.call_args.args[3]['properties']['checks']['items']['properties']['id']['enum'],[1])
+
+    def test_exam_uses_criterion_ids(self):
+        import exam
+        import study
+        from contextlib import nullcontext
+        quote='В группе A было 20 человек.'
+        quiz=dict(question='Сколько участников?',reference='20',criteria=['Размер группы'],quote=quote)
+        with patch.object(engine,'database',return_value=nullcontext()), \
+             patch.object(engine,'source_text',return_value={'body':quote}):
+            for decision,expected in [('met',1),('missed',0),('ungradable',None),('insufficient_evidence',None)]:
+                with patch.object(study,'generate',return_value=json.dumps(dict(c1=decision,feedback='Проверено'))):
+                    grade=exam.run(dict(action='grade',quiz=quiz,source={},answer='Ответ'))
+                    self.assertEqual(grade['score'],expected)
+            with self.assertRaises(ValueError):
+                exam.validate_quiz(dict(quiz,criteria=['Ответ одним словом','Укажите единицу измерения']),quote)
+
+    def test_no_invented_source(self):
+        import study
+        with patch.object(study,'generate',return_value='По правилу [2]'):
+            with self.assertRaisesRegex(ValueError,'источник'):
+                study.tutor(dict(model=engine.CHAT,question='Проверь',english=False,help='2',sources=['Текст']))
+
+    def test_raw_hint_after_truncation(self):
+        import hints
+        from llm.contracts import Failure, Status
+        with patch.object(engine,'generate_local',side_effect=[
+                Failure(Status.TRUNCATED,'limit'),dict(response='поможет проверить этот шаг')]) as call:
+            result=hints.compose([dict(role='system',content=''),dict(role='user',content='Попытка')],'tutorrl:7b',True,False)
+            self.assertEqual(call.call_count,2)
+            self.assertTrue(result.endswith('?'))

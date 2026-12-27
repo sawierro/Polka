@@ -1,6 +1,7 @@
 """Local PaddleOCR detection and Cyrillic/Latin recognition on CUDA."""
 from pathlib import Path
 import gpu
+import re
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -40,8 +41,9 @@ class Scanner:
             pad = max(2,round(b*.26))
             top = max(0,round((y-pad)*h/dh))
             bottom = min(h,round((y+b+pad)*h/dh))
-            left = max(0,round((x-2)*w/dw))
-            right = min(w,round((x+a+2)*w/dw))
+            margin = max(3,round(b*.34))
+            left = max(0,round((x-margin)*w/dw))
+            right = min(w,round((x+a+margin)*w/dw))
             boxes.append((top,left,bottom,right))
         return sorted(boxes,key=lambda box:(box[0]//12,box[1]))
 
@@ -90,7 +92,7 @@ def identity(path,size,stamp,created,inode):
 def recognize(path,page,number):
     path = Path(path)
     stat = path.stat()
-    key = identity(path,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,stat.st_ino)
+    key = "lines-v3:"+identity(path,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,stat.st_ino)
     if " EN " in path.name:
         key += ":en5"
     cache = page_cache()
@@ -98,6 +100,10 @@ def recognize(path,page,number):
     if row:
         return row[0]
     text = scanner(" EN " in path.name).read(page)
+    if " EN " not in path.name and len(re.findall('[A-Za-z]',text))>max(12,3*len(re.findall('[А-Яа-я]',text))):
+        alternative = scanner(True).read(page)
+        if len(alternative)>=.85*len(text):
+            text=alternative
     with cache:
         cache.execute("INSERT OR REPLACE INTO pages VALUES(?,?,?)",(key,number,text))
     return text

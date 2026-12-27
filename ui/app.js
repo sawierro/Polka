@@ -349,7 +349,7 @@ async function refresh(){
    renderProgress(s);
    if(prev&&!s.task){
     if(s.error)hint(s.error);
-    else if(prev==='embed')$('semantic').checked=true;
+    else if(prev==='embed'&&!$('semantic').dataset.changed)$('semantic').checked=true;
     else if(!enabled().length)hint('Пока нет доступных книг. Добавь файлы и обнови индекс.')
    }
   }
@@ -1192,10 +1192,11 @@ function quotesPage(sheet){
  });
 }
 async function byBook(q,semantic){
+ const reranking=$('rerank').checked;
  const items=[],missing=[];
  for(const b of picked()){
   hint('Поиск · '+b.path);
-  const r=await call('search',{q,ids:[b.id],semantic});
+  const r=await call('search',{q,ids:[b.id],semantic,reranking});
   if(r.items.length)items.push(r.items[0]);
   else missing.push(b.path);
  }

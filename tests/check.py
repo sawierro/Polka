@@ -138,12 +138,15 @@ class Tests(unittest.TestCase):
     def test_selected_files(self):
         self.assertGreaterEqual(len(e.inventory()["books"]),2)
         e.embed()
-        a=e.inventory()["books"][0]
+        a=next(book for book in e.inventory()["books"] if book["path"]=="trial.txt")
         for semantic in [False,True]:
-            for q in ["ослепление","дисперсия","sample variance"]:
+            for q in ["ослепление","маскировка","дисперсия","sample variance"]:
                 items=e.retrieval(q,[a["id"]],semantic)["items"]
                 self.assertTrue(all(x["book"]==a["id"] for x in items))
-                if semantic:self.assertTrue(items)
+                if semantic and q in ('ослепление','маскировка'):
+                    self.assertTrue(items)
+                if semantic and q=='sample variance':
+                    self.assertFalse(items)
         self.assertFalse(e.retrieval("дисперсия",[1000000],True)["items"])
 
     def test_sync_books(self):
@@ -299,6 +302,10 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError):post('import',http.key,b'test',{'X-Name':'../test.md'})
                 q=post('search',http.key,json.dumps({'q':'дисперсия'}).encode())
                 self.assertGreater(len(q['items']),0)
+                from unittest.mock import patch
+                with patch.object(e,'rerank',wraps=e.rerank) as sorter:
+                    post('search',http.key,json.dumps(dict(q='дисперсия',reranking=True)).encode())
+                    sorter.assert_called_once()
             finally:http.shutdown()
     def test_t01_loopback(self):
         from unittest.mock import patch

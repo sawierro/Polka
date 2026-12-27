@@ -1,0 +1,118 @@
+[
+  {
+    "model": "qwen2.5:3b",
+    "digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+    "ollama": "0.13.5",
+    "endpoint": "chat",
+    "cases": [
+      {
+        "requested_size": 500,
+        "payload_bytes": 683,
+        "payload_chars": 383,
+        "configured_window": 8192,
+        "reserved_input": 1000,
+        "reserved_output": 96,
+        "first_ok": true,
+        "last_ok": true,
+        "prompt_tokens": 143,
+        "output_tokens": 30
+      },
+      {
+        "requested_size": 8200,
+        "payload_bytes": 7959,
+        "payload_chars": 4235,
+        "configured_window": 8192,
+        "error": "Недостаточно места в контексте. Сократите текст или историю.",
+        "delivery": "NOT_SENT"
+      }
+    ],
+    "server": "qwen2.5:3b [{'input_tokens': 8060, 'output_tokens': 96, 'payload_bytes': 60083, 'repeats': 4000, 'first_ok': False, 'last_ok': False, 'finish': 'length'}]"
+  },
+  {
+    "model": "qwen3-tutor:4b",
+    "digest": "3add7db93fbdb35e113ed820d3410e94ca13143fc64a645089bcf1ecaa8aff97",
+    "ollama": "0.13.5",
+    "endpoint": "generate",
+    "cases": [
+      {
+        "requested_size": 500,
+        "payload_bytes": 683,
+        "payload_chars": 383,
+        "configured_window": 8192,
+        "reserved_input": 1022,
+        "reserved_output": 96,
+        "first_ok": true,
+        "last_ok": true,
+        "prompt_tokens": 125,
+        "output_tokens": 31
+      },
+      {
+        "requested_size": 8200,
+        "payload_bytes": 7959,
+        "payload_chars": 4235,
+        "configured_window": 8192,
+        "error": "Недостаточно места в контексте. Сократите текст или историю.",
+        "delivery": "NOT_SENT"
+      }
+    ],
+    "server": "qwen3-tutor:4b [{'input_tokens': 8038, 'output_tokens': 30, 'payload_bytes': 60083, 'repeats': 4000, 'first_ok': False, 'last_ok': False, 'finish': 'stop'}]"
+  },
+  {
+    "model": "tutorrl:7b",
+    "digest": "c174551c8e402d9548fbcc1552e97968f7bb132abd91c797f8dafd11280a6cee",
+    "ollama": "0.13.5",
+    "endpoint": "generate",
+    "cases": [
+      {
+        "requested_size": 500,
+        "payload_bytes": 683,
+        "payload_chars": 383,
+        "configured_window": 8192,
+        "reserved_input": 1018,
+        "reserved_output": 96,
+        "first_ok": true,
+        "last_ok": true,
+        "prompt_tokens": 122,
+        "output_tokens": 29
+      },
+      {
+        "requested_size": 8200,
+        "payload_bytes": 7959,
+        "payload_chars": 4235,
+        "configured_window": 8192,
+        "error": "Недостаточно места в контексте. Сократите текст или историю.",
+        "delivery": "NOT_SENT"
+      }
+    ],
+    "server": "tutorrl:7b Отсутствует число входных токенов."
+  },
+  {
+    "model": "qwen2.5:14b-instruct-q3_K_M",
+    "digest": "4d8dbee0507f80e83623a47984bef247a67dea5249c928fff1b3955cfa580cae",
+    "ollama": "0.13.5",
+    "endpoint": "chat",
+    "cases": [
+      {
+        "requested_size": 500,
+        "payload_bytes": 683,
+        "payload_chars": 383,
+        "configured_window": 8192,
+        "reserved_input": 1052,
+        "reserved_output": 96,
+        "first_ok": true,
+        "last_ok": true,
+        "prompt_tokens": 145,
+        "output_tokens": 31
+      },
+      {
+        "requested_size": 8200,
+        "payload_bytes": 7959,
+        "payload_chars": 4235,
+        "configured_window": 8192,
+        "error": "Недостаточно места в контексте. Сократите текст или историю.",
+        "delivery": "NOT_SENT"
+      }
+    ],
+    "server": "qwen2.5:14b-instruct-q3_K_M [{'input_tokens': 8062, 'output_tokens': 15, 'payload_bytes': 60083, 'repeats': 4000, 'first_ok': False, 'last_ok': False, 'finish': 'stop'}]"
+  }
+]

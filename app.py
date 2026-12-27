@@ -221,7 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             if not q or len(q)>750:raise ValueError('Введи вопрос до 750 символов')
             ids=d.get('ids',[])
             if not isinstance(ids,list) or len(ids)>10000 or not all(type(x)==int and 0<x<2**63 for x in ids):raise ValueError('Некорректный список книг')
-            result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True)
+            result=e.retrieval(q,ids,bool(d.get('semantic')),scoped=d.get('scoped') is True,
+                               reranking=d.get('reranking') is True)
         elif self.path=='/chapter-rebuild':
             import synthesis
             previous=jobs.chapter_result(d.get('chapter'))
