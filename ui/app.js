@@ -417,7 +417,7 @@ $('generateSelected').onclick=async()=>{
  finally{busy=false;buttons()}
 };
 function display(r){
- if(!expandedCards.has(r))expandedCards.set(r,new Set([0]));
+ if(!expandedCards.has(r))expandedCards.set(r,new Set(r.items.slice(0,1)));
  const expanded=expandedCards.get(r);
  result=r;$('intro').hidden=true;$('new').hidden=false;$('results').hidden=false;
  $('mode').textContent=r.mode+(r.saved?' · заметка':'');$('pin').textContent=r.saved?'Удалить заметку':'Сохранить';
@@ -449,10 +449,10 @@ function display(r){
    body.classList.toggle('fold',!open);
    expand.textContent=open?'Свернуть':'Показать отрывок';
    expand.setAttribute('aria-expanded',String(open));
-   if(open)expanded.add(i);else expanded.delete(i);
+   if(open)expanded.add(x);else expanded.delete(x);
   }
-  reveal(expanded.has(i));
-  expand.onclick=()=>reveal(!expanded.has(i));
+  reveal(expanded.has(x));
+  expand.onclick=()=>reveal(!expanded.has(x));
   const observer=new ResizeObserver(()=>{
    const line=parseFloat(getComputedStyle(body).lineHeight);
    if(body.clientWidth)expand.hidden=body.scrollHeight<=Math.ceil(line*5)+1;
@@ -504,7 +504,16 @@ function display(r){
   acts.append(copy,translate,quote);a.append(head,body,acts);$('sources').append(a);
  }
  $('answerEvidence')?.remove();
- renderReferences($('answer'),r.answer||'');
+ if(r.comparison&&r.items.length&&!r.answer){
+  $('summary').hidden=false;
+  const table=make('table');
+  for(const [i,x] of r.items.entries()){
+   const row=table.insertRow();
+   row.insertCell().append(button('['+(i+1)+'] '+x.path+' · '+x.loc,()=>$('source'+(i+1)).scrollIntoView()));
+   row.insertCell().textContent=x.body;
+  }
+  $('answer').append(table);
+ }else renderReferences($('answer'),r.answer||'');
  if(r.answer){
   const proof=make('details');
   proof.append(make('summary',(r.answerModel||'Ответ')+' · '+(r.evidence?.length?'Цитаты к утверждениям':'Опора утверждений не проверена')));
@@ -1116,16 +1125,9 @@ $('compare').onclick=async()=>{
  buttons();
  try{
   const r=await byBook(q,$('semantic').checked);
+  r.comparison=true;
   rememberSearch(r);
   display(r);
-  const table=make('table');
-  for(const [i,x] of r.items.entries()){
-   const row=table.insertRow();
-   row.insertCell().append(button('['+(i+1)+'] '+x.path+' · '+x.loc,()=>$('source'+(i+1)).scrollIntoView()));
-   row.insertCell().textContent=x.body;
-  }
-  $('summary').hidden=false;
-  $('answer').append(table);
  }catch(e){fail(e)}finally{busy=false;buttons()}
 };
 function choice(key,values){

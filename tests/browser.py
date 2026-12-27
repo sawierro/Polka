@@ -63,6 +63,58 @@ class Browser(unittest.TestCase):
             expect(tab.locator('#go')).to_be_enabled()
         self.assertEqual(['only once' in c.args[1] for c in invoke.call_args_list],[False,True,False])
 
+    def test_compare_updates(self):
+        (engine.BOOKS/'second.txt').write_text('Synthetic example. '*55,encoding='utf8')
+        engine.index()
+        tab=self.tab()
+        tab.locator('#query').fill('Synthetic')
+        tab.locator('#compare').click()
+        rows=tab.locator('#answer tr')
+        expect(rows).to_have_count(2)
+        cards=tab.locator('#sources .source')
+        second=rows.nth(1).locator('button').inner_text().split('] ')[1]
+        cards.nth(1).get_by_text('Закрепить первым').click()
+        expect(cards.first.locator('[aria-expanded]')).to_have_attribute('aria-expanded','false')
+        expect(cards.nth(1).locator('[aria-expanded]')).to_have_attribute('aria-expanded','true')
+        expect(rows.first.locator('button')).to_have_text('[1] '+second)
+        cards.first.get_by_text('Исключить из ответа').click()
+        expect(rows).to_have_count(2)
+        expect(tab.locator('#summary')).to_be_visible()
+
+    def test_empty_compare(self):
+        tab=self.tab()
+        tab.locator('#query').fill('zzzxxyyqqq')
+        tab.locator('#compare').click()
+        expect(tab.locator('#title')).to_have_text('Нет совпадений')
+        expect(tab.locator('#summary')).to_be_hidden()
+
+    def test_reader_enter(self):
+        (engine.BOOKS/'long.txt').write_text('Synthetic book. '*500,encoding='utf8')
+        engine.index()
+        tab=self.tab()
+        tab.get_by_label('Читать long.txt',exact=True).click()
+        field=tab.locator('#readerPage')
+        expect(field).to_be_enabled()
+        requests=[]
+        def intercept(route):
+            data=route.request.post_data_json
+            if data.get('action')=='page' and data.get('page')==2:
+                requests.append(route)
+                if len(requests)==1:
+                    return
+            route.fallback()
+        tab.route('**/reader',intercept)
+        field.fill('2')
+        field.press('Enter')
+        expect(field).to_be_disabled()
+        requests[0].fulfill(status=503,json={'error':'Retry page'})
+        expect(tab.locator('#readerStatus')).to_have_text('Retry page')
+        self.assertEqual(len(requests),1)
+        field.press('Enter')
+        expect(field).to_be_enabled()
+        expect(field).to_have_value('2')
+        self.assertEqual(len(requests),2)
+
     def test_select_sources_before_generation(self):
         tab=self.tab()
         tab.locator('#synth').uncheck()

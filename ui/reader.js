@@ -261,6 +261,7 @@
   selection=toolbarSelection=null;
   $('readerAdd').textContent='Добавить закладку';
   const version=++session.version;
+  session.loading=true;
   session.page=number;
   session.ready=false;
   session.text='';
@@ -315,6 +316,8 @@
     $('readerNext').disabled=number>=session.total;
     $('readerPage').disabled=false;
    }
+  }finally{
+   if(version===session.version)session.loading=false;
   }
  }
 
@@ -452,7 +455,7 @@
  $('readerJump').onsubmit=event=>{
   event.preventDefault();
   const number=$('readerPage').valueAsNumber;
-  if(number!==active?.page||!active?.ready)goTo(number);
+  if(number!==active?.page||(!active?.ready&&!active?.loading))goTo(number);
  };
  $('readerPage').onchange=()=>{
   const number=$('readerPage').valueAsNumber;
