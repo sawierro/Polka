@@ -10,7 +10,7 @@ from book_watch import BookWatcher
 
 def model(digest='a' * 64):
     return dict(name=engine.EMBED, model=engine.EMBED, digest=digest,
-                details=dict(family='qwen3', quantization_level='Q8_0'))
+                details=dict(family='qwen3', quantization_level='Q4_K_M'))
 
 
 class Versions(unittest.TestCase):
@@ -37,7 +37,7 @@ class Versions(unittest.TestCase):
         self.assertIn(engine.EMBED, engine.models())
         for entries in ([], [model(), model()], [dict(model(), remote_host='elsewhere')],
                         [dict(model(), name='qwen3-embedding:0.6b')],
-                        [dict(model(), details=dict(family='qwen3', quantization_level='Q4_K_M'))],
+                        [dict(model(), details=dict(family='qwen3', quantization_level='Q8_0'))],
                         [model('bad-digest')]):
             self.tags = entries
             self.assertIsNone(engine.embedding_version())

@@ -8,7 +8,7 @@ set "OLLAMA_MODELS=%CD%\models"
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" -B -c "import engine, sys; sys.exit(0 if engine.embedding_version() else 1)"
 if errorlevel 1 (
-    ".\models\ollama\ollama.exe" pull qwen3-embedding:8b-q8_0
+    ".\models\ollama\ollama.exe" pull qwen3-embedding:8b-q4_K_M
     if errorlevel 1 goto failed
 )
 ".venv\Scripts\python.exe" -B -c "import engine, sys; v=engine.embedding_version(); sys.exit(1) if not v else print(v); print(engine.make_vectors(['test']).shape)"

@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-NAME = 'qwen3-embedding:8b-q8_0'
+NAME = 'qwen3-embedding:8b-q4_K_M'
 DIMENSION = 4096
 BYTES = DIMENSION * 4
 CONTEXT = 2048
@@ -11,7 +11,7 @@ BATCH = 8
 INSTRUCTION = 'Instruct: Retrieve passages from books that answer the question.\nQuery: '
 
 
-def version(tags, *, name=NAME, quantization='Q8_0'):
+def version(tags, *, name=NAME, quantization='Q4_K_M'):
     """Bind the index to the model manifest and the complete encoding contract."""
     matches = [m for m in tags if isinstance(m, dict) and m.get('name') == name]
     if len(matches) != 1:

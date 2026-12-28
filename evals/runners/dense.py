@@ -12,26 +12,26 @@ from evals.runners.passages import dataset, describe, sha, snapshot
 
 import semantic
 
-QWEN = semantic.NAME
-Q4 = 'qwen3-embedding:8b-q4_K_M'
+QWEN = 'qwen3-embedding:8b-q8_0'
+Q4 = semantic.NAME
 INSTRUCTION = semantic.INSTRUCTION
 
 
-def local_digest(model=QWEN):
-    if model == Q4:
-        identity = semantic.version(engine.local_models(), name=Q4, quantization='Q4_K_M')
+def local_digest(model=Q4):
+    if model == QWEN:
+        identity = semantic.version(engine.local_models(), name=QWEN, quantization='Q8_0')
         if not identity:
-            raise ValueError(f'Expected the local {Q4} model')
+            raise ValueError(f'Expected the local {QWEN} model')
         return identity
     identity = engine.embedding_version()
     if not identity:
-        raise ValueError(f'Expected the local {QWEN} model')
+        raise ValueError(f'Expected the local {Q4} model')
     return identity
 
 
 def embed(texts, qwen, query=False, *, identity=None):
-    if qwen == Q4:
-        return semantic.encode(texts, query=query, name=Q4)
+    if qwen == QWEN:
+        return semantic.encode(texts, query=query, name=QWEN)
     if qwen:
         return engine.make_vectors(texts, query=query)
     from evals.runners import potion
@@ -57,7 +57,7 @@ def rank(case, spans, vectors, query):
 
 def run(split, qwen):
     revisions, cases, meta = dataset()
-    model = Q4 if qwen == Q4 else QWEN
+    model = QWEN if qwen == QWEN else Q4
     cases = [c for c in cases if c['split'] == split]
     if qwen:
         version = local_digest(model)
@@ -92,4 +92,4 @@ if __name__ == '__main__':
     parser.add_argument('--model', choices=['potion', 'qwen', 'q4'], required=True)
     parser.add_argument('--split', choices=['dev', 'holdout'], default='dev')
     args = parser.parse_args()
-    print(json.dumps(run(args.split, Q4 if args.model == 'q4' else args.model == 'qwen'), ensure_ascii=False, allow_nan=False))
+    print(json.dumps(run(args.split, {'q4': Q4, 'qwen': QWEN, 'potion': False}[args.model]), ensure_ascii=False, allow_nan=False))

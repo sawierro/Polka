@@ -291,7 +291,7 @@ function buttons(){
  $('pin').disabled=busy||!result;
  $('ocr').disabled=!state.ocr;
  $('counts').textContent=state.total+' фрагм. · '+state.vectors+' с векторами';
- $('embedInfo').textContent=(state.embed_ready?'Qwen3 Embedding 8B · Q8_0. ':'Установи Qwen3 Embedding 8B через InstallEmbedding.cmd. ')+state.vectors+' из '+state.total+' фрагментов доступны для поиска по смыслу.';
+ $('embedInfo').textContent=(state.embed_ready?'Qwen3 Embedding 8B · Q4_K_M. ':'Установи Qwen3 Embedding 8B через InstallEmbedding.cmd. ')+state.vectors+' из '+state.total+' фрагментов доступны для поиска по смыслу.';
  $('synth').parentNode.title=models.models.includes(models.chat)?'Сводка Qwen':'Выдержки с переводом';
  $('chatInfo').textContent=models.models.includes(models.chat)?'Модель готова: '+models.chat:'Доступны выдержки с переводом и ссылками на источники.';
  $('semantic').parentNode.title=$('semantic').disabled?'Настройки поиска → Построить смысловой индекс':'Поиск по смыслу и словам';
