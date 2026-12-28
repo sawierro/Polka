@@ -101,7 +101,7 @@ def gpu_ocr_available():
     base = Path(__file__).parent / "models"
     return all((base/name).is_file() for name in ("en5.onnx","cyr5.onnx","det.onnx")) and find_spec("onnxruntime") is not None
 
-def pdf(path,ocr,progress,stats):
+def pdf(path,ocr,progress,stats,*,cached_page=None):
     import pypdfium2 as pdfium
     if ocr and not gpu_ocr_available():
         raise ValueError("Для OCR нужны локальные модели и ONNX Runtime GPU")
@@ -120,8 +120,11 @@ def pdf(path,ocr,progress,stats):
                     finally:tp.close()
                     if read_scan and len(re.findall(r'[a-zа-яё]',s,re.I))<35:
                         if ocr:
-                            from scan_gpu import recognize
-                            candidate=recognize(path,page,i+1)
+                            if cached_page is None:
+                                from scan_gpu import recognize
+                                candidate=recognize(path,page,i+1)
+                            else:
+                                candidate=cached_page(i+1)
                             if len(candidate)>len(s):s=candidate; stats['ocr']+=1
                         if len(re.findall(r'[a-zа-яё]',s,re.I))<35:stats['thin']+=1
                     return s
@@ -150,7 +153,13 @@ def read(path,ocr,progress,stats):
     return plain(path)
 
 def split(content):
+    for start, end in split_offsets(content):
+        yield content[start:end]
+
+
+def split_offsets(content):
     # No chunk spans PDF pages or named sections. Keep exact text for citations.
+    base=len(content)-len(content.lstrip())
     s=content.strip()
     start=0
     while start<len(s):
@@ -160,7 +169,9 @@ def split(content):
             if choices:end=start+610+choices[-1]
             elif ' ' in s[start+650:end]:end=s.rfind(' ',start+650,end)
         part=s[start:end].strip()
-        if part:yield part
+        if part:
+            left=base+start+len(s[start:end])-len(s[start:end].lstrip())
+            yield left,left+len(part)
         if end==len(s):break
         j=s.find(' ',end-145,end)
         start=j+1 if j>=0 else end-110

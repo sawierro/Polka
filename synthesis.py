@@ -426,12 +426,12 @@ def current_source(con,item):
     try:
         return engine.source_text(con,item)
     except ValueError:
-        rows=con.execute("""SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature
-            FROM chunks c JOIN books b ON b.id=c.book WHERE b.id=? AND c.loc=? AND c.page IS ?
-            ORDER BY c.id LIMIT 2""",(item["book"],item["loc"],item.get("page"))).fetchall()
-        if len(rows)!=1 or rows[0]["signature"]==item["signature"]:
-            raise ValueError("Не удалось однозначно найти новую версию отрывка. Повторите поиск.")
-        return engine.excerpts.complete(con,dict(rows[0]))
+        # Location alone cannot establish identity after an edit.
+        matches = engine.editions.proposals(con, item['book'], item['body'])
+        if matches:
+            raise ValueError(f'Текст найден в новой редакции. Совпадений: {len(matches)}. '
+                             'Проверьте контекст и выберите источник заново.')
+        raise ValueError('Исходная цитата недоступна. Выберите источник заново.')
 
 
 def rebuild(result, structure, selected, model):

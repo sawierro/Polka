@@ -173,6 +173,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path=='/tutor':
             import study
             result=study.tutor(d)
+        elif self.path=='/quote-location':
+            with e.database() as db:
+                db.execute('BEGIN')
+                result=e.editions.quote_status(db,d)
         elif self.path=='/workspace-history':
             from workspace_store import history
             result=history(d)

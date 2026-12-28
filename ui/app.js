@@ -1115,6 +1115,26 @@ function quotesPage(sheet){
  if(!desk.quotes.length)sheet.append(make('p','Выделите текст в результатах поиска и нажмите «В цитаты».'));
  desk.quotes.forEach((x,i)=>{
   const card=make('article','','source');
+  const places=make('div');
+  card.append(button('Проверить место цитаты',async()=>{
+   const data=await call('quote-location',{book:x.book,signature:x.signature,original:x.original});
+   places.replaceChildren(make('p',({
+    unavailable:'Подтверждённый текст недоступен.',
+    ambiguous:'Найдено несколько мест. Сравните контекст.',
+    proposed:'В новой редакции есть точное совпадение. Проверьте контекст.',
+    verified:'Точное совпадение в исходной редакции.'
+   })[data.status]));
+   for(const hit of data.matches){
+    const details=make('details');
+    const chars=Array.from(hit.context);
+    const start=chars.slice(0,hit.prefix).join('').length;
+    const end=start+x.original.length;
+    const preview=make('blockquote');
+    preview.append(hit.context.slice(0,start),make('mark',hit.context.slice(start,end)),hit.context.slice(end));
+    details.append(make('summary',hit.locator.label+' · '+hit.start+'–'+hit.end),preview);
+    places.append(details);
+   }
+  }),places);
   card.append(make('strong','['+(i+1)+'] '+x.path+' · '+x.loc),make('blockquote',x.original),
    field('translation','Перевод',x),field('comment','Комментарий',x),
    button('Перевести',async()=>{

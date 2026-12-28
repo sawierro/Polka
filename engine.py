@@ -6,6 +6,8 @@ from contextlib import contextmanager
 import semantic as encoder
 from llm import validation as generation, gateway, registry
 import readers
+from functools import lru_cache
+import editions
 import excerpts
 
 ROOT=Path(__file__).resolve().parent
@@ -111,6 +113,7 @@ def init():
             signature TEXT, page INTEGER, title TEXT, depth INTEGER, offset INTEGER,
             PRIMARY KEY(signature,page,title));
         ''')
+        con.executescript(editions.SCHEMA)
 
 # Word forms for Russian plus English Porter stemming in FTS5.
 stop=set('как где почему что это за для при со по об о на ко от не или без во бы и а с к в у из ли через если когда будет быть что такое чем какой каком какая какое какие какому про где ли мне нам нужно нужно можно найти объясни расскажи покажи разница между есть они он она их ее мы ты я оно сделать делать означает значит тот этот а также был были этом этой те тому чем того так надо чем после до как то тому об этом вот how what is are it in on as of a an the or for and why does do was which please can explain about with from where to show find by when if me'.split())
@@ -277,7 +280,7 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
                     progress(message=f'{stage} · {label} · стр. {n} из {total}',count=n-1,total=total)
             # Keep OCR outside the SQLite write transaction so searching stays available.
             extracted = list(readers.read(p,ocr,page,stats))
-            if file_stamp(p)!=stamp:
+            if file_stamp(p)!=stamp or digest(p)!=signature:
                 continue
             progress(message='Индекс по словам · '+label,count=i-1,total=len(found))
             with database() as con:
@@ -299,6 +302,8 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
                         con.execute('INSERT INTO words(rowid,title,loc,body) VALUES(?,?,?,?)',(row,title,phrase(loc),phrase(body)))
                         number+=1
                 if not number:raise ValueError('Нет текста. Для сканов включи OCR.' if readers.suffix(p)=='.pdf' else 'Нет доступного текста')
+                rows = con.execute('SELECT id,loc,page,body FROM chunks WHERE book=? ORDER BY id', (bid,))
+                editions.store(con, bid, signature, extracted, rows, 'legacy-ocr' if stats['ocr'] else 'none')
                 con.execute('UPDATE books SET thin=?,ocr=?,n=? WHERE id=?',(stats['thin'],stats['ocr'],number,bid))
             done+=1
         except InterruptedError:raise
@@ -313,6 +318,7 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
                 existing=con.execute('SELECT id FROM books WHERE path=?',(rel,)).fetchone()
                 if existing:
                     failed_id=existing['id']
+                    con.execute('DELETE FROM current_revision WHERE book_id=?',(failed_id,))
                     con.execute('DELETE FROM chunks WHERE book=?',(failed_id,))
                     con.execute("UPDATE books SET signature=?,flag='error',error=?,thin=?,n=0,ocr=0 WHERE id=?",
                                 (signature,str(ex)[:250],stats['thin'],failed_id))
@@ -376,6 +382,7 @@ def embed():
             con.execute('CREATE TABLE vec_stage(id INTEGER PRIMARY KEY REFERENCES chunks(id) '
                         'ON DELETE CASCADE,model TEXT,vec BLOB)')
             con.execute('DROP TABLE vec_previous')
+        editions.publish(con, model, encoder.DIMENSION)
         check()
     progress(message=f'Готово: {total} фрагментов с векторами.', count=total, total=total)
 
@@ -480,6 +487,15 @@ def lexical(con,query,ids):
         ranks.append(((-row['score']+.01)*factor,row['id']))
     return [i for _,i in sorted(ranks,reverse=True)]
 
+# Cache query vectors only. Rankings and book permissions always come from the request snapshot.
+@lru_cache(maxsize=64)
+def query_vector(model, question):
+    vector = make_vectors([question], True)[0]
+    if embedding_version() != model:
+        raise ValueError('Модель изменилась во время поиска.')
+    return vector
+
+
 def vector_search(con, q, ids, model):
     import heapq
     import numpy as np
@@ -487,11 +503,9 @@ def vector_search(con, q, ids, model):
     clause, args = scope(ids, 'c')
     stmt = 'SELECT v.id,v.vec FROM vec v JOIN chunks c ON c.id=v.id WHERE v.model=?'+clause
     params = [model]+args
-    if not con.execute(stmt+' LIMIT 1', params).fetchone():
+    if not con.execute('SELECT 1 FROM vec v JOIN chunks c ON c.id=v.id WHERE v.model=?'+clause+' LIMIT 1', params).fetchone():
         return []
-    vec = make_vectors([q], True)[0]
-    if embedding_version() != model:
-        raise ValueError('Модель изменилась во время поиска.')
+    vec = query_vector(model, q)
     cur = con.execute(stmt, params)
 
     def scores():
@@ -534,6 +548,7 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
                 'warning':'В подборке нет доступных книг.','answer':''}
     warn='';vec=[];mode='По словам'
     with database() as con:
+        con.execute('BEGIN')  # Pin lexical rows, vectors and citations to one SQLite snapshot.
         lex=lexical(con,q,ids)
         precise=term_hits(con,q,ids)
         if semantic:
@@ -542,10 +557,7 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
                 clause,args=scope(ids,'c')
                 if model:
                     vec=vector_search(con,q,ids,model)
-                indexed=vec or (model and con.execute(
-                    'SELECT 1 FROM chunks c JOIN vec v ON c.id=v.id WHERE v.model=?'+clause+' LIMIT 1',
-                    [model]+args).fetchone())
-                if indexed:
+                if vec:
                     mode='По словам и смыслу'
                     unindexed=con.execute(
                         'SELECT 1 FROM chunks c LEFT JOIN vec v ON c.id=v.id AND v.model=? WHERE v.id IS NULL'
@@ -583,6 +595,10 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
             row=con.execute('SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature FROM chunks c JOIN books b ON b.id=c.book WHERE c.id=?',(k,)).fetchone()
             if not row:continue
             item=excerpts.complete(con,dict(row))
+            anchor = con.execute('SELECT span_id FROM chunk_passage JOIN passage USING(passage_id) '
+                                 'WHERE chunk_id=?', (k,)).fetchone()
+            if anchor and item['body'] == row['body']:
+                item['span_id'] = anchor[0]
             item["matched"]=reasons[k]
             book=item['book']
             if any(a['book']==book and (a['body']==item['body'] or
