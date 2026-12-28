@@ -84,6 +84,53 @@ class Versions(unittest.TestCase):
             self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
         self.assertEqual(engine.retrieval('материалы', [], True)['mode'], 'По словам и смыслу')
 
+    def test_adding_a_book_only_encodes_its_new_chunks(self):
+        engine.embed()
+        with engine.database() as db:
+            previous = dict(db.execute('SELECT id,vec FROM vec'))
+        new = engine.BOOKS / 'new.txt'
+        new.write_text('New research material for the library.', encoding='utf8')
+        with patch.object(engine.readers, 'read', wraps=engine.readers.read) as read, \
+                patch.object(engine, 'make_vectors', wraps=engine.make_vectors) as encode:
+            engine.index(ocr=True)
+            engine.embed()
+            engine.index(ocr=True)
+            engine.embed()
+        self.assertEqual([call.args[0] for call in read.call_args_list], [new])
+        with engine.database() as db:
+            rows = db.execute('SELECT id,body FROM chunks ORDER BY id').fetchall()
+            current = dict(db.execute('SELECT id,vec FROM vec'))
+        self.assertEqual(len(current), len(previous) + 1)
+        self.assertEqual([r['id'] for r in rows], sorted(current))
+        self.assertTrue(previous.items() <= current.items())
+        encode.assert_called_once_with([rows[-1]['body']])
+
+    def test_watcher_addition_preserves_unpublished_vectors(self):
+        engine.embed()
+        self.tags = [model('b'*64)]
+        real = engine.make_vectors
+        with patch.object(engine, 'make_vectors', side_effect=[real(['x']*semantic.BATCH), InterruptedError]):
+            with self.assertRaises(InterruptedError):
+                engine.embed()
+        new = engine.BOOKS / 'addition.txt'
+        new.write_text('Additional material.', encoding='utf8')
+        with engine.database() as db:
+            staged = dict(db.execute('SELECT id,vec FROM vec_stage'))
+        with patch.object(engine, 'make_vectors', wraps=real) as encode, \
+                patch.object(engine.readers, 'read', wraps=engine.readers.read) as read:
+            engine.index(ocr=True, candidates={new.name: engine.file_stamp(new)})
+            with engine.database() as db:
+                pending = [row[0] for row in db.execute(
+                    'SELECT body FROM chunks WHERE id NOT IN (SELECT id FROM vec_stage) ORDER BY id')]
+            engine.embed()
+        self.assertEqual(len(pending), 2)
+        encode.assert_called_once_with(pending)
+        read.assert_called_once()
+        self.assertEqual(read.call_args.args[0], new)
+        with engine.database() as db:
+            self.assertTrue(staged.items() <= dict(db.execute('SELECT id,vec FROM vec')).items())
+            self.assertEqual(engine.vector_count(db, engine.embedding_version()), len(staged)+2)
+
     def test_model_change_during_batch_discards_it(self):
         def changed(texts):
             vectors = semantic.encode(texts)
