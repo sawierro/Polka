@@ -28,17 +28,20 @@ def version(tags, *, name=NAME, quantization='Q4_K_M'):
     return name + ':' + hashlib.sha256(contract.encode()).hexdigest()
 
 
-def encode(texts, *, query=False, name=NAME):
+def encode(texts, *, query=False, name=NAME, transport=None):
     import numpy as np
-    import engine
-    from llm.gateway import local_slot
 
     if not texts or any(not isinstance(text, str) or not text.strip() for text in texts):
         raise ValueError('Нужен непустой текст для построения векторов.')
     inputs = [INSTRUCTION + text for text in texts] if query else list(texts)
     request = dict(model=name, input=inputs, truncate=False, options={'num_ctx': CONTEXT})
-    with local_slot:
-        response = engine.ollama('embed', request, timeout=600)
+    if transport is None:
+        import engine
+        from llm.gateway import local_slot
+        with local_slot:
+            response = engine.ollama('embed', request, timeout=600)
+    else:
+        response = transport('embed', request)
     if not isinstance(response, dict) or response.get('model') != name or response.get('error'):
         raise ValueError('Ollama вернул ответ другой модели или ошибку.')
     rows = response.get('embeddings')
