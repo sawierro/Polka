@@ -1,0 +1,35 @@
+{
+  "source_sha": "bfc8bc0a19c3acd01252a24bcd5d22f1a48dd9c8",
+  "split": "dev",
+  "primary": "ndcg10",
+  "secondary": "recall50",
+  "bootstrap": {
+    "seed": 41,
+    "samples": 10000,
+    "confidence": 0.95,
+    "unit": "cluster"
+  },
+  "min_delta_lower_bound_exclusive": 0,
+  "min_recall_delta": 0,
+  "scope_violations_allowed": 0,
+  "config": {
+    "dense": [
+      "potion-multilingual-128M",
+      "qwen3-embedding:8b-q8_0"
+    ],
+    "exact": true,
+    "limit": 50,
+    "window": 2048,
+    "query_instruction": "Instruct: Retrieve passages from books that answer the question.\nQuery: ",
+    "document_instruction": null,
+    "threshold": null
+  },
+  "sha256": {
+    "evals/datasets/passage-corpus.jsonl": "cf6b998339bd51c3c6322266cbe47ca870ffee6f0e09f016d7311d568119436b",
+    "evals/datasets/passages.jsonl": "11e60474c4a5d2150e6b23c314fcac530d0c1e1d94e78432061869c3d517d445",
+    "evals/metrics/passages.py": "798ab0184281b575cb83bf429aa54545c6ea0727468575a1bef9a9eaf8e60010",
+    "evals/runners/passages.py": "86341d6f183a7f915616f979b31db97741028a2ce9a18677ada1c926b5418f95",
+    "evals/runners/dense.py": "6ab7d2e2db470f19623b36ae066e4cee6581217b736924b246a3a73fed57d770",
+    "tests/test_passages.py": "f172976cac1cc85ddaa04db8ed210fe3b42a2a2075c7fbad0adf3eb14409a832"
+  }
+}

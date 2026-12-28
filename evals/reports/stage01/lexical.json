@@ -1,0 +1,46 @@
+{
+  "runtime": "3.12.10",
+  "mode": "lexical",
+  "k": 3,
+  "median_ms": 3.777,
+  "cases": [
+    {
+      "id": "query-0",
+      "split": "dev",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 6.403,
+      "peak_python_bytes": 11845
+    },
+    {
+      "id": "query-1",
+      "split": "dev",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 3.095,
+      "peak_python_bytes": 7135
+    },
+    {
+      "id": "query-2",
+      "split": "holdout",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 4.232,
+      "peak_python_bytes": 7129
+    },
+    {
+      "id": "query-3",
+      "split": "holdout",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 3.322,
+      "peak_python_bytes": 8466
+    }
+  ],
+  "source_sha": "bfc8bc0a19c3acd01252a24bcd5d22f1a48dd9c8",
+  "rerank_calls": []
+}

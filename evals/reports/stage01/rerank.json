@@ -1,0 +1,63 @@
+{
+  "runtime": "3.12.10",
+  "mode": "rerank",
+  "k": 3,
+  "median_ms": 3.8775,
+  "cases": [
+    {
+      "id": "query-0",
+      "split": "dev",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 4.203,
+      "peak_python_bytes": 11859
+    },
+    {
+      "id": "query-1",
+      "split": "dev",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 3.961,
+      "peak_python_bytes": 8171
+    },
+    {
+      "id": "query-2",
+      "split": "holdout",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 3.372,
+      "peak_python_bytes": 8197
+    },
+    {
+      "id": "query-3",
+      "split": "holdout",
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "ms": 3.794,
+      "peak_python_bytes": 10095
+    }
+  ],
+  "source_sha": "bfc8bc0a19c3acd01252a24bcd5d22f1a48dd9c8",
+  "rerank_calls": [
+    {
+      "candidates": 4,
+      "changed": false
+    },
+    {
+      "candidates": 2,
+      "changed": false
+    },
+    {
+      "candidates": 2,
+      "changed": false
+    },
+    {
+      "candidates": 3,
+      "changed": false
+    }
+  ]
+}
