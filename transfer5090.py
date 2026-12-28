@@ -23,8 +23,45 @@ KEY = struct.Struct('<q')
 MAGIC = b'Polka5090-v1'
 
 
+BF16_MAGIC = b'Polka5090-bf16-v2'
+
+
+def bf16_header(source_digest):
+    contract = semantic.encoding_contract(semantic.BF16_PREFIX + source_digest.hex())
+    return BF16_MAGIC + source_digest + hashlib.sha256(contract.encode()).digest()
+
+
 def header(model):
+    if model.startswith(semantic.BF16_PREFIX):
+        return bf16_header(bytes.fromhex(model[len(semantic.BF16_PREFIX):].split('|')[0]))
     return MAGIC + hashlib.sha256(model.encode()).digest()
+
+
+def document_profile(model, request):
+    """Allow cross-precision retrieval only for the same Qwen3 Embedding 8B architecture."""
+    name = model.rsplit(':', 1)[0]
+    tags = request('tags')['models']
+    if semantic.version(tags, name=name, quantization='BF16') != model:
+        return model
+    info = request('show', {'model': name}).get('model_info', {})
+    if (info.get('general.basename') != 'Qwen3-Embedding'
+            or info.get('qwen3.embedding_length') != semantic.DIMENSION
+            or info.get('qwen3.block_count') != 36):
+        return model
+    return semantic.BF16_PREFIX + hashlib.sha256(model.encode()).hexdigest()
+
+
+def paired_profile(path, tags):
+    with path.open('rb') as stream:
+        if stream.read(len(BF16_MAGIC)) != BF16_MAGIC:
+            return None
+        digest = stream.read(32)
+        if len(digest) != 32 or stream.read(32) != bf16_header(digest)[-32:]:
+            raise ValueError('Повреждён заголовок BF16 или изменился формат эмбеддингов.')
+    local = semantic.version(tags)
+    if not local:
+        raise ValueError('Для запросов нужна локальная ' + semantic.NAME)
+    return semantic.BF16_PREFIX + digest.hex() + '|' + local
 
 
 def source(key, body):
@@ -35,7 +72,10 @@ def export(db, model, target):
     temporary = target.with_suffix('.part')
     checksum = hashlib.sha256()
     with temporary.open('wb') as out:
-        out.write(header(model))
+        signature = header(model)
+        out.write(signature)
+        if signature.startswith(BF16_MAGIC):
+            checksum.update(signature)
         for key, body, vector in db.execute('SELECT id,body,vec FROM chunks ORDER BY id'):
             if not vector or len(vector) != semantic.BYTES:
                 raise ValueError(f'Нет вектора {key}')
@@ -49,7 +89,10 @@ def export(db, model, target):
 def restore(db, model, path):
     checksum = hashlib.sha256()
     with path.open('rb') as stream:
-        if stream.read(len(header(model))) != header(model):
+        signature = header(model)
+        if signature.startswith(BF16_MAGIC):
+            checksum.update(signature)
+        if stream.read(len(signature)) != signature:
             raise ValueError('Версия модели или формат файла не совпадает.')
         db.execute('BEGIN IMMEDIATE')
         db.execute('DELETE FROM vec')
@@ -262,8 +305,11 @@ def run():
     with closing(sqlite3.connect(job)) as db:
         with server() as (request, selected):
             model = select_model(request, selected)
+            profile = document_profile(model, request)
+            print('Документы BF16 / запросы Q4' if profile.startswith(semantic.BF16_PREFIX)
+                  else 'Для запросов потребуется та же модель.', flush=True)
             calculate(db, model, request)
-        export(db, model, ROOT/RESULT)
+        export(db, profile, ROOT/RESULT)
     print('Готово. Верните файл', ROOT/RESULT)
 
 
@@ -273,19 +319,23 @@ def install():
     if not engine.DB.is_file():
         raise FileNotFoundError(engine.DB)
     local_server.start()
-    file = supplied_model()
-    if file:
-        register_gguf(lambda endpoint, body=None: engine.ollama(endpoint, body, timeout=600),
-                      file, ROOT/'models', permanent=True)
-    tags = engine.local_models()
-    with (ROOT/RESULT).open('rb') as stream:
-        signature = stream.read(len(header('')))
-    for item in tags:
-        model = semantic.version(tags, name=item.get('name'), quantization=None)
-        if model and header(model) == signature:
-            break
+    model = paired_profile(ROOT/RESULT, engine.local_models())
+    if model:
+        print('Документы BF16 / запросы ' + semantic.NAME)
     else:
-        raise ValueError('Установите ту же модель Ollama, которой рассчитаны векторы. Проверьте файл результата.')
+        file = supplied_model()
+        if file:
+            register_gguf(lambda endpoint, body=None: engine.ollama(endpoint, body, timeout=600),
+                          file, ROOT/'models', permanent=True)
+        tags = engine.local_models()
+        with (ROOT/RESULT).open('rb') as stream:
+            signature = stream.read(len(header('')))
+        for item in tags:
+            model = semantic.version(tags, name=item.get('name'), quantization=None)
+            if model and header(model) == signature:
+                break
+        else:
+            raise ValueError('Установите ту же модель Ollama, которой рассчитаны векторы. Проверьте файл результата.')
     with engine.database() as db:
         count = restore(db, model, ROOT/RESULT)
     print(f'Готово. Импортировано векторов: {count}')

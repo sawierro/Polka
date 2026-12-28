@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
-ARCHIVE = DATA / 'Polka5090.zip'
+ARCHIVE = DATA / 'Polka5090-BF16.zip'
 
 
 def snapshot(target):

@@ -11,6 +11,14 @@ BATCH = 8
 INSTRUCTION = 'Instruct: Retrieve passages from books that answer the question.\nQuery: '
 
 
+# The imported profile pins both the document encoder and the local query encoder.
+BF16_PREFIX = 'qwen3-embedding:8b-bf16/'
+
+
+def encoding_contract(digest):
+    return json.dumps([digest, DIMENSION, CONTEXT, INSTRUCTION, 'float32-le-l2-v1'])
+
+
 def version(tags, *, name=NAME, quantization='Q4_K_M'):
     """Bind the index to the model manifest and the complete encoding contract."""
     matches = [m for m in tags if isinstance(m, dict) and m.get('name') == name]
@@ -25,7 +33,7 @@ def version(tags, *, name=NAME, quantization='Q4_K_M'):
             or (quantization is not None and (details.get('family') != 'qwen3'
                                               or details.get('quantization_level') != quantization))):
         return None
-    contract = json.dumps([digest, DIMENSION, CONTEXT, INSTRUCTION, 'float32-le-l2-v1'])
+    contract = encoding_contract(digest)
     return name + ':' + hashlib.sha256(contract.encode()).hexdigest()
 
 

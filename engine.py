@@ -70,6 +70,9 @@ def current_encoder(items):
     profile = imported_encoder()
     if not profile:
         return encoder.version(items)
+    if profile.startswith(encoder.BF16_PREFIX):
+        local = encoder.version(items)
+        return profile if local and profile.endswith('|' + local) else None
     version = encoder.version(items, name=profile.rsplit(':', 1)[0], quantization=None)
     return version if version == profile else None
 
@@ -377,6 +380,10 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
 
 def make_vectors(texts, query=False):
     profile = imported_encoder()
+    if profile and profile.startswith(encoder.BF16_PREFIX):
+        if not query:
+            raise ValueError('Новые фрагменты требуют расчёта BF16 на RTX 5090. Запусти Pack5090.cmd.')
+        return encoder.encode(texts, query=True, name=EMBED)
     if profile:
         return encoder.encode(texts, query=query, name=profile.rsplit(':', 1)[0])
     return encoder.encode(texts, query=query)
@@ -445,6 +452,9 @@ def launch(task,ocr=False, *, candidates=None):
             else:
                 automatic=task=='auto'
                 updated=index(ocr,incremental=automatic,candidates=candidates)
+                if automatic and (imported_encoder() or '').startswith(encoder.BF16_PREFIX):
+                    progress(message='Поиск по словам обновлён. Новые тексты для BF16 обрабатываются на RTX 5090.')
+                    return
                 if automatic and not embedding_version():
                     progress(message=f'Поиск по словам готов. Для поиска по смыслу установи {EMBED}.')
                     return
@@ -611,7 +621,9 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
                         'SELECT 1 FROM chunks c LEFT JOIN vec v ON c.id=v.id AND v.model=? WHERE v.id IS NULL'
                         +clause+' LIMIT 1',[model]+args).fetchone()
                     if unindexed:
-                        warn='Часть книг пока доступна только по словам. Обнови смысловой индекс.'
+                        warn=('Для новых книг пересчитай BF16 на RTX 5090 через Pack5090.cmd.'
+                              if model.startswith(encoder.BF16_PREFIX) else
+                              'Часть книг пока доступна только по словам. Обнови смысловой индекс.')
                 else:
                     warn=(f'Установи {EMBED} через InstallEmbedding.cmd. Доступен поиск по словам.' if not model
                           else 'Для выбранных книг ещё нет векторов Qwen. Использован поиск по словам.')

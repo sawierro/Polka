@@ -90,3 +90,42 @@ class TransferTest(unittest.TestCase):
             file.write_bytes(b'GGUFtest')
             self.assertEqual(transfer.supplied_model(), file)
             self.assertEqual(transfer.find_models(), self.path.parent/'worker-models')
+
+    def test_bf16_documents_q4_queries(self):
+        import engine
+        remote = [dict(name='other:latest', digest='c'*64,
+                       details={'family': 'qwen3', 'quantization_level': 'BF16'})]
+        local = [dict(name=transfer.semantic.NAME, digest='a'*64,
+                      details={'family': 'qwen3', 'quantization_level': 'Q4_K_M'})]
+        info = {'general.basename': 'Qwen3-Embedding', 'qwen3.embedding_length': 4096,
+                'qwen3.block_count': 36}
+
+        def request(endpoint, body=None):
+            return {'models': remote} if endpoint == 'tags' else {'model_info': info}
+
+        version = transfer.semantic.version(remote, name='other:latest', quantization=None)
+        profile = transfer.document_profile(version, request)
+        self.assertTrue(profile.startswith(transfer.semantic.BF16_PREFIX))
+        info['general.basename'] = 'another encoder'
+        self.assertEqual(transfer.document_profile(version, request), version)
+        self.db.execute('UPDATE chunks SET vec=?', (self.vector.tobytes(),))
+        self.db.commit()
+        transfer.export(self.db, profile, self.path)
+        with self.assertRaises(ValueError):
+            transfer.paired_profile(self.path, [])
+        paired = transfer.paired_profile(self.path, local)
+        with self.db:
+            self.assertEqual(transfer.restore(self.db, paired, self.path), 2)
+        self.assertEqual(engine.vector_count(self.db, paired), 2)
+        with patch.object(engine, 'imported_encoder', return_value=paired), patch.object(engine.encoder, 'encode') as encode:
+            self.assertEqual(engine.current_encoder(local), paired)
+            self.assertIsNone(engine.current_encoder([dict(local[0], digest='b'*64)]))
+            engine.make_vectors(['тест'], True)
+            encode.assert_called_once_with(['тест'], query=True, name=transfer.semantic.NAME)
+            with self.assertRaises(ValueError):
+                engine.make_vectors(['книга'])
+        data = bytearray(self.path.read_bytes())
+        data[len(transfer.BF16_MAGIC)] ^= 1
+        self.path.write_bytes(data)
+        with self.assertRaises(ValueError):
+            transfer.paired_profile(self.path, local)
