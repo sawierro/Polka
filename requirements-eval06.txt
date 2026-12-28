@@ -1,0 +1,7 @@
+# Offline CPU evaluation environment. Application retrieval needs NumPy only.
+pymorphy3==2.0.6
+pymorphy3-dicts-ru==2.4.417150.4580142
+torch==2.6.0
+transformers==4.48.3
+tokenizers==0.21.4
+safetensors==0.8.0

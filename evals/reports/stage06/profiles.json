@@ -1,0 +1,48 @@
+{
+  "split": "holdout",
+  "models": {
+    "bge": {
+      "model": "bge-m3",
+      "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+      "pooling": "cls",
+      "query": "",
+      "document": "",
+      "tokenizer": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+      "weights": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38",
+      "torch": "2.6.0+cpu",
+      "transformers": "4.48.3",
+      "device": "cpu",
+      "dimensions": 1024,
+      "window": 512,
+      "normalize": "l2"
+    },
+    "e5": {
+      "model": "multilingual-e5-large",
+      "revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3",
+      "pooling": "mean",
+      "query": "query: ",
+      "document": "passage: ",
+      "tokenizer": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+      "weights": "020afdebf2762b29fcaf286629a96c3b3b65af241f6a08226b1cfee60a21def6",
+      "torch": "2.6.0+cpu",
+      "transformers": "4.48.3",
+      "device": "cpu",
+      "dimensions": 1024,
+      "window": 512,
+      "normalize": "l2"
+    }
+  },
+  "base": "qwen3-embedding:8b-q4_K_M:ce17318ad606bdd2f89bf447f16c0b992bb00babaa28230a12f36ff327bfc33a",
+  "baseline": "Q4_K_M",
+  "primary": "ndcg10",
+  "protocol": "same 140 original chunks, exhaustive scoring, top 50, external control already seen for Q4",
+  "acceptance": "paired cluster bootstrap low > 0, no recall loss, no forbidden hits",
+  "seed": 41,
+  "samples": 10000,
+  "controls_seen_before_comparison": [
+    "Q4",
+    "Potion"
+  ],
+  "case_count": 48,
+  "note": "Paired comparison of fixed profiles on the same passages. No automatic encoder replacement."
+}

@@ -105,7 +105,7 @@ def snapshot(revisions, semantic):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         with patch.multiple(engine, BOOKS=root / 'books', DB=root / 'test.db', STATE=root,
-                            term_index={}, status=dict(engine.status)):
+                            status=dict(engine.status)), patch.object(engine.exact_search,'dictionary',return_value={}):
             with patch.object(engine, 'ollama', side_effect=ValueError('offline')):
                 engine.init()
                 for b in revisions.values():

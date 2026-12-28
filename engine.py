@@ -8,6 +8,7 @@ from llm import validation as generation, gateway, registry
 import readers
 from functools import lru_cache
 import editions
+import exact_search
 import excerpts
 
 ROOT=Path(__file__).resolve().parent
@@ -137,52 +138,12 @@ def init():
         con.executescript(editions.SCHEMA)
         con.execute('CREATE TABLE IF NOT EXISTS detached_book(book_id INTEGER PRIMARY KEY,path TEXT,signature TEXT,removed TEXT)')
         con.execute('CREATE TABLE IF NOT EXISTS library_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT,kind TEXT)')
+        exact_search.ensure(con)
 
-# Word forms for Russian plus English Porter stemming in FTS5.
-stop=set('как где почему что это за для при со по об о на ко от не или без во бы и а с к в у из ли через если когда будет быть что такое чем какой каком какая какое какие какому про где ли мне нам нужно нужно можно найти объясни расскажи покажи разница между есть они он она их ее мы ты я оно сделать делать означает значит тот этот а также был были этом этой те тому чем того так надо чем после до как то тому об этом вот how what is are it in on as of a an the or for and why does do was which please can explain about with from where to show find by when if me'.split())
-suffixes=re.compile(r'(?:иями|ией|иям|иях|ий|ями|ыми|ими|ого|ему|ому|его|овам|ый|ой|ая|ые|ое|ую|ей|ом|ем|ия|ию|ие|ии|ев|ов|ам|ям|ах|ях|ым|им|ться|ется|ются|ать|ить|аны|ами|ть|ы|и|а|у|е|о|я|ю|ь)$')
-def tokens(s):
-    out=[]
-    for w in re.findall(r'[a-zа-я0-9]+',s.lower().replace('ё','е')):
-        if w in stop or len(w)>100:continue
-        if re.search('[а-я]',w) and len(w)>4:
-            new=suffixes.sub('',w)
-            if len(new)>2:w=new
-        out.append(w)
-    return out
 
-pairs=[
-    ('дисперсия','variance'),('среднего','среднее','средним','средняя','mean','average'),('отклонение','deviation'),
-    ('регрессия','regression'),('вероятность','probability'),('выборка','sample'),
-    ('распределение','distribution'),('производная','derivative'),('наклон','slope'),
-    ('корреляция','correlation'),('смещение','bias'),('график','plot'),
-    ('классификация','classification'),('кластер','кластеризация','clustering'),
-    ('обучение','learning'),('статистика','statistics'),('гипотеза','hypothesis'),
-    ('эксперимент','experiment'),('ослепление','blinding'),('эмбеддинг','embedding'),
-    ('вектор','vector'),('признак','feature'),('память','memory'),
-    ('рецептор','receptor'),('агонист','agonist'),('агонизм','agonism'),
-    ('частичный','partial'),('резерв','spare'),('аффинность','affinity'),
-    ('связывание','binding'),('фермент','enzyme'),('белок','protein'),
-    ('ген','gene'),('клетка','cell'),('энтропия','entropy'),('функция','function'),
-    ('событие','event'),('случайный','random'),('квадрат','square'),('взвешенный','weighted'),
-    ('предел','limit'),('градиент','gradient'),('ошибка','error'),('частота','frequency'),
-    ('линейный','linear'),('прямая','линия','line'),('добавление','добавить','добавлять','add'),
-    ('стратификация','stratification'),('кластерный','кластер','cluster'),('квадратичный','quadratic')]
-def glossary_pairs():
-    import offline
-    for terms in offline.glossary().values():
-        for en,ru in terms.items():
-            if len(tokens(en))==len(tokens(ru))==1:
-                yield en,ru
+from lexical_v3 import phrase, legacy_lexical
 
-pairs.extend(glossary_pairs())
-groups=[[tokens(w)[0] for w in group] for group in pairs]
-alias={}
-for group in groups:
-    for word in group:
-        alias[word] = list(dict.fromkeys(alias.get(word,[])+group))
 
-def phrase(text):return ' '.join(tokens(text))
 def digest(path, *, cancellable=True):
     h=hashlib.sha256()
     with path.open('rb') as f:
@@ -437,6 +398,8 @@ def embed():
             con.execute('CREATE TABLE vec_stage(id INTEGER PRIMARY KEY REFERENCES chunks(id) '
                         'ON DELETE CASCADE,model TEXT,vec BLOB)')
             con.execute('DROP TABLE vec_previous')
+            exact_search.bind_vectors(con)
+            con.execute('UPDATE search_epoch SET version=version+1')
         editions.publish(con, model, encoder.DIMENSION)
         check()
     progress(message=f'Готово: {total} фрагментов с векторами.', count=total, total=total)
@@ -489,61 +452,33 @@ def scope(ids,table):
     if not ids:return ('',[])
     return (' AND '+table+'.book IN ('+','.join(['?']*len(ids))+')',ids)
 
-def build_term_index():
-    import offline
-    lookup = {}
-    for topic in offline.glossary().values():
-        for en,ru in topic.items():
-            first,second = tuple(tokens(en)),tuple(tokens(ru))
-            if first and second:
-                lookup.setdefault(first,set()).add(second)
-                lookup.setdefault(second,set()).add(first)
-    return lookup
-
-term_index = build_term_index()
-question_fillers = {"работает","работают","работа","применяется","называется","определяется","означает",
-                    "поясни","покажи","смысл","чего","используется","отличается","what","why","when","use",
-                    "does","explain","meanings","example","give","describe","would","do","we","it","used"}
-
 def keywords(q):
-    words=tokens(q)
-    return [t for t in words if t not in question_fillers] or words
+    return exact_search.words(q)
+
+
+def build_term_index():
+    return exact_search.dictionary()
+
+
+# Optional replacement for isolated evaluation and custom dictionaries.
+term_index = None
+
 
 def term_hits(con,q,ids):
-    # Look up the complete concept before considering its parts (e.g. gradient descent).
-    words = keywords(q)[:22]
-    phrases = []
-    for i in range(len(words)):
-        for end in range(min(i+8,len(words)),i+1,-1):
-            key = tuple(words[i:end])
-            if key in term_index:
-                phrases.extend([key,*sorted(term_index[key])])
-                break
-    if not phrases:
-        return []
-    clause,args = scope(ids,"c")
-    pattern = " OR ".join('"'+ " ".join(seq) +'"' for seq in dict.fromkeys(phrases))
-    sql = """SELECT c.id FROM words JOIN chunks c ON c.id=words.rowid
-             WHERE words MATCH ? """+clause+" ORDER BY bm25(words,0.12,1.3,1) LIMIT 90"
-    return [r[0] for r in con.execute(sql,[pattern]+args)]
+    return exact_search.lexical(con, q, ids or None, require_all=True)
+
 
 def lexical(con,query,ids):
-    terms=list(dict.fromkeys(keywords(query)))[:22]
-    if not terms:return []
-    clause,args=scope(ids,'c')
-    def find(words):
-        pattern=' OR '.join('"'+s+'"' for s in words)
-        return con.execute('SELECT c.id,c.body,c.loc,bm25(words,0.2,1.3,1) AS score FROM words JOIN chunks c ON c.id=words.rowid WHERE words MATCH ?'+clause+' ORDER BY score LIMIT 160',[pattern]+args).fetchall()
-    full=terms+list(dict.fromkeys(z for x in terms for z in alias.get(x,[]) if z not in terms))
-    rows=find(full)
-    ranks=[]
-    for row in rows:
-        have=set(tokens(row['body']+' '+row['loc']))
-        match=sum(1 if t in have else .76 if set(alias.get(t,[]))&have else 0 for t in terms)
-        # Prefer passages that cover multiple concepts in the question.
-        factor=(.28+match/len(terms))**1.65
-        ranks.append(((-row['score']+.01)*factor,row['id']))
-    return [i for _,i in sorted(ranks,reverse=True)]
+    expansions = build_term_index() if term_index is None else term_index
+    hits = exact_search.lexical(con, query, ids or None, expansions)
+    if not hits and not query.startswith('='):
+        terms=exact_search.words(query)
+        if len(terms)==1:
+            forms=exact_search.inflections(terms[0])
+            if forms:
+                return exact_search.lexical(con,query,ids or None,{terms[0]:forms})
+    return hits
+
 
 # Cache query vectors only. Rankings and book permissions always come from the request snapshot.
 @lru_cache(maxsize=64)
@@ -558,6 +493,13 @@ def vector_search(con, q, ids, model):
     import heapq
     import numpy as np
 
+    try:
+        segment = exact_search.active(con, STATE, model)
+    except (OSError,ValueError) as error:
+        raise ValueError('Не удалось проверить сегмент. Пересоберите поколение.') from error
+    if segment is not None:
+        matrix, mapping = segment
+        return exact_search.scan(matrix, mapping, query_vector(model, q), ids or None)
     clause, args = scope(ids, 'c')
     stmt = 'SELECT v.id,v.vec FROM vec v JOIN chunks c ON c.id=v.id WHERE v.model=?'+clause
     params = [model]+args
@@ -592,15 +534,17 @@ def is_reference_list(body):
     return False
 
 def rerank(question,candidates):
-    terms=keywords(question)
+    terms=exact_search.words(question)
     exact=' '.join(terms)
     def score(row):
-        body=tokens(row['body'])
-        return (exact in ' '.join(body),len(set(terms).intersection(body)),len(set(terms).intersection(tokens(row.get('path','')))))
+        body=exact_search.words(row['body'])
+        return (exact in ' '.join(body),len(set(terms).intersection(body)),len(set(terms).intersection(exact_search.words(row.get('path','')))))
     return [row['id'] for row in sorted(candidates,key=score,reverse=True)]
 
 
 def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
+    if not q.strip():
+        return dict(question=q,items=[],mode='По словам',warning='Введите запрос.',answer='')
     if scoped and not ids:
         return {'question':q,'items':[],'mode':'По словам',
                 'warning':'В подборке нет доступных книг.','answer':''}
@@ -608,8 +552,11 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
     with database() as con:
         con.execute('BEGIN')  # Pin lexical rows, vectors and citations to one SQLite snapshot.
         lex=lexical(con,q,ids)
-        precise=term_hits(con,q,ids)
-        if semantic:
+        literal=q.startswith('=')
+        precise=[] if literal else term_hits(con,q,ids)
+        if literal and not ids:
+            warn='Для точного поиска выберите книги.'
+        if semantic and not literal:
             try:
                 model=embedding_version()
                 clause,args=scope(ids,'c')
@@ -629,17 +576,17 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
                           else 'Для выбранных книг ещё нет векторов Qwen. Использован поиск по словам.')
             except Exception as ex:warn='Ошибка смыслового поиска. Использован поиск по словам. '+str(ex)[:170]
         rank={}
-        for seq,weight in [(lex,1),(vec,1.15),(precise,2.4)]:
+        for seq in (lex, vec, precise):
             for i,k in enumerate(seq):
-                rank[k]=rank.get(k,0)+weight/(18+i)
+                rank[k]=rank.get(k,0)+1/(18+i)
         # Keep reference lists accessible but rank them after explanatory passages.
         for key in sorted(rank,key=rank.get,reverse=True)[:80]:
             body=con.execute("SELECT body FROM chunks WHERE id=?",(key,)).fetchone()
-            if body and is_reference_list(body[0]):
+            if not literal and body and is_reference_list(body[0]):
                 rank[key]*=.14
         items=[];bybook={}
         order=sorted(rank,key=rank.get,reverse=True)
-        if reranking:
+        if reranking and not literal:
             try:
                 pool=[dict(con.execute('SELECT c.id,c.body,b.path FROM chunks c JOIN books b ON c.book=b.id WHERE c.id=?',(i,)).fetchone()) for i in order[:40]]
                 updated=rerank(q,pool)
@@ -654,7 +601,7 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
         for k in order:
             row=con.execute('SELECT c.id,c.loc,c.page,c.body,b.id AS book,b.path,b.signature FROM chunks c JOIN books b ON b.id=c.book WHERE c.id=?',(k,)).fetchone()
             if not row:continue
-            item=excerpts.complete(con,dict(row))
+            item=dict(row) if literal else excerpts.complete(con,dict(row))
             anchor = con.execute('SELECT span_id FROM chunk_passage JOIN passage USING(passage_id) '
                                  'WHERE chunk_id=?', (k,)).fetchone()
             if anchor and item['body'] == row['body']:
@@ -670,9 +617,9 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
             items.append(item)
             if len(items)>=limit:break
     if items and not vec:
-        terms=set(tokens(q))
-        have=set(tokens(items[0]['body']+' '+items[0]['loc']+' '+items[0]['path']))
-        missing=[x for x in terms if not ({x,*alias.get(x,[])}&have)]
+        terms=set(exact_search.words(q))
+        have=set(exact_search.words(items[0]['body']+' '+items[0]['loc']+' '+items[0]['path']))
+        missing=[x for x in terms if x not in have]
         if len(terms)>=2 and len(missing)>len(terms)*.5:
             warn=(warn+' Слабое совпадение. Проверь, есть ли нужная тема в выбранных книгах.').strip()
     return {'question':q,'items':items,'mode':mode,'warning':warn,'answer':''}
