@@ -105,13 +105,13 @@ def snapshot(revisions, semantic):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         with patch.multiple(engine, BOOKS=root / 'books', DB=root / 'test.db', STATE=root,
-                            term_index={}, status=dict(engine.status)), \
-                patch.object(engine, 'ollama', side_effect=ValueError('offline')):
-            engine.init()
-            for b in revisions.values():
-                (engine.BOOKS / b['path']).write_bytes(b['text'].encode())
-            start = perf_counter()
-            engine.index()
+                            term_index={}, status=dict(engine.status)):
+            with patch.object(engine, 'ollama', side_effect=ValueError('offline')):
+                engine.init()
+                for b in revisions.values():
+                    (engine.BOOKS / b['path']).write_bytes(b['text'].encode())
+                start = perf_counter()
+                engine.index()
             ids, spans = inventory(revisions)
             timing = dict(index_ms=round((perf_counter() - start) * 1000, 3))
             if semantic:

@@ -13,10 +13,16 @@ from evals.runners.passages import dataset, describe, sha, snapshot
 import semantic
 
 QWEN = semantic.NAME
+Q4 = 'qwen3-embedding:8b-q4_K_M'
 INSTRUCTION = semantic.INSTRUCTION
 
 
-def local_digest():
+def local_digest(model=QWEN):
+    if model == Q4:
+        identity = semantic.version(engine.local_models(), name=Q4, quantization='Q4_K_M')
+        if not identity:
+            raise ValueError(f'Expected the local {Q4} model')
+        return identity
     identity = engine.embedding_version()
     if not identity:
         raise ValueError(f'Expected the local {QWEN} model')
@@ -24,6 +30,8 @@ def local_digest():
 
 
 def embed(texts, qwen, query=False, *, identity=None):
+    if qwen == Q4:
+        return semantic.encode(texts, query=query, name=Q4)
     if qwen:
         return engine.make_vectors(texts, query=query)
     from evals.runners import potion
@@ -49,9 +57,10 @@ def rank(case, spans, vectors, query):
 
 def run(split, qwen):
     revisions, cases, meta = dataset()
+    model = Q4 if qwen == Q4 else QWEN
     cases = [c for c in cases if c['split'] == split]
     if qwen:
-        version = local_digest()
+        version = local_digest(model)
     else:
         from evals.runners import potion
         version = potion.version()
@@ -70,9 +79,9 @@ def run(split, qwen):
         record = rank(case, spans, vectors, query)
         record['ms'] = round((perf_counter() - start) * 1000, 3)
         results.append(record)
-    if version != (local_digest() if qwen else potion.version()):
+    if version != (local_digest(model) if qwen else potion.version()):
         raise RuntimeError('Model changed during evaluation')
-    return dict(**meta, split=split, encoder=QWEN if qwen else potion.name, digest=version,
+    return dict(**meta, split=split, encoder=model if qwen else potion.name, digest=version,
                 instruction=INSTRUCTION if qwen else None, dimensions=vectors.shape[1],
                 engine_sha256=sha(Path(engine.__file__).read_bytes()), chunks=len(texts),
                 build_ms=round(build_ms, 3), summary=describe(results), cases=results)
@@ -80,7 +89,7 @@ def run(split, qwen):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', choices=['potion', 'qwen'], required=True)
+    parser.add_argument('--model', choices=['potion', 'qwen', 'q4'], required=True)
     parser.add_argument('--split', choices=['dev', 'holdout'], default='dev')
     args = parser.parse_args()
-    print(json.dumps(run(args.split, args.model == 'qwen'), ensure_ascii=False, allow_nan=False))
+    print(json.dumps(run(args.split, Q4 if args.model == 'q4' else args.model == 'qwen'), ensure_ascii=False, allow_nan=False))

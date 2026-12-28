@@ -1,0 +1,4 @@
+{"chunks": 10000, "dimensions": 4096, "database_bytes": 169066496, "build_seconds": 2.234, "first_scan_ms": 428.687, "repeats": 20, "p50_ms": 437.141, "p95_ms": 448.734, "process_peak_bytes": 78770176}
+{"chunks": 100000, "dimensions": 4096, "database_bytes": 1690632192, "build_seconds": 16.232, "first_scan_ms": 4313.543, "repeats": 20, "p50_ms": 4139.629, "p95_ms": 4385.394, "process_peak_bytes": 78770176}
+{"chunks": 300000, "dimensions": 4096, "database_bytes": 5071900672, "build_seconds": 38.694, "first_scan_ms": 12923.299, "repeats": 20, "p50_ms": 11507.266, "p95_ms": 33990.008, "process_peak_bytes": 82378752}
+{"chunks": 1000000, "database_bytes": 16906334208, "scan_ms": 128299.889, "process_peak_bytes": 73871360}

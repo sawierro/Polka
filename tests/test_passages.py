@@ -107,3 +107,45 @@ class Benchmark(unittest.TestCase):
             call.return_value = {'models': [dict(name=dense.QWEN, digest='a', remote_host='x')]}
             with self.assertRaises(ValueError):
                 dense.local_digest()
+
+class DenseComparison(unittest.TestCase):
+    def test_isolation_ends_before_model_calls(self):
+        import engine
+        revisions, _, _ = passages.dataset()
+        with patch.object(engine, 'ollama', return_value='online') as server:
+            with passages.snapshot(revisions, False):
+                server.assert_not_called()
+                self.assertEqual(engine.ollama('tags'), 'online')
+
+    def test_recompute_from_hits_and_reject_bad_inputs(self):
+        from evals.runners.compare_dense import observations
+        case = dict(query_id='q', split='dev', cluster='c', language_pair='ru-ru',
+                    allowed_revision_ids=['a'], forbidden_spans=[], partial_spans=[],
+                    evidence_groups=[[span(1, 3)]])
+        row = dict(query_id='q', hits=[span(0, 4)], ms=1, ndcg10=0)
+        cases = {'q': case}
+        spans = [span(0, 4), span(0, 4, 'b')]
+        result = observations(dict(cases=[row]), cases, spans)
+        self.assertEqual(result[0]['ndcg10'], 1)
+        for rows in ([], [row, row], [dict(row, hits=[span(0, 5)])],
+                     [dict(row, hits=[spans[1]])]):
+            with self.assertRaises(ValueError):
+                observations(dict(cases=rows), cases, spans)
+
+class EmbeddingProfiles(unittest.TestCase):
+    def test_q4_benchmark_isolated_from_application(self):
+        import semantic
+        from evals.runners import dense
+        tags = [dict(name=dense.Q4, digest='f'*64,
+                     details=dict(family='qwen3', quantization_level='Q4_K_M'))]
+        with patch.object(dense.engine, 'local_models', return_value=tags):
+            self.assertIsNone(dense.engine.embedding_version())
+            self.assertTrue(dense.local_digest(dense.Q4).startswith(dense.Q4 + ':'))
+            tags[0]['details']['quantization_level'] = 'Q8_0'
+            with self.assertRaises(ValueError):
+                dense.local_digest(dense.Q4)
+        with patch.object(dense.engine, 'ollama') as send:
+            send.return_value = dict(model=dense.Q4, embeddings=[[1.0] * semantic.DIMENSION])
+            dense.embed(['query'], dense.Q4, query=True)
+            self.assertEqual(send.call_args.args[1]['model'], dense.Q4)
+            self.assertEqual(send.call_args.args[1]['input'], [semantic.INSTRUCTION + 'query'])

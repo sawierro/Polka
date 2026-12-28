@@ -1,0 +1,990 @@
+{
+  "corpus_sha256": "98083da9de9a2e7742dcde06365b1093466bb6e7b56eb42a488bbe18525a8d23",
+  "labels_sha256": "852b399390d54e834fab1847a55f47b7ab18168174c3c74e83ecd97e832be94e",
+  "model": "qwen2.5:14b-instruct-q3_K_M",
+  "digest": "4d8dbee0507f80e83623a47984bef247a67dea5249c928fff1b3955cfa580cae",
+  "encoder": "qwen3-embedding:8b-q8_0:2322f571d2dabbfc8db06449c0992ce8c8768fff1036f23868368d7338cccbd9",
+  "split": "holdout",
+  "summary": {
+    "gold": {
+      "positive": 44,
+      "complete": 43,
+      "refusals": 0,
+      "negative": 4,
+      "false_selections": 0,
+      "invalid": 1,
+      "median_ms": 1252.3249999999998
+    },
+    "retrieved": {
+      "positive": 44,
+      "complete": 31,
+      "refusals": 2,
+      "negative": 4,
+      "false_selections": 0,
+      "invalid": 11,
+      "median_ms": 1959.88
+    }
+  },
+  "cases": [
+    {
+      "query_id": "17-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 45737.88,
+        "input_tokens": 99
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 7258.67,
+        "input_tokens": 218
+      }
+    },
+    {
+      "query_id": "17-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1173.42,
+        "input_tokens": 81
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2031.62,
+        "input_tokens": 121
+      }
+    },
+    {
+      "query_id": "17-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1208.04,
+        "input_tokens": 92
+      },
+      "retrieved": {
+        "output": "3",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1531.11,
+        "input_tokens": 151
+      }
+    },
+    {
+      "query_id": "17-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1211.87,
+        "input_tokens": 84
+      },
+      "retrieved": {
+        "output": "1,2\n\n\u041e\u0431\u0430 \u043f\u0435\u0440\u0432\u044b\u0445 \u043f\u0443\u043d\u043a\u0442\u0430 \u043d\u0430\u043f\u0440\u044f",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5360.18,
+        "input_tokens": 147
+      }
+    },
+    {
+      "query_id": "17-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1209.71,
+        "input_tokens": 97
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1444.4,
+        "input_tokens": 146
+      }
+    },
+    {
+      "query_id": "18-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1130.14,
+        "input_tokens": 81
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1252.28,
+        "input_tokens": 114
+      }
+    },
+    {
+      "query_id": "18-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1174.92,
+        "input_tokens": 84
+      },
+      "retrieved": {
+        "output": "1,0\n\n\u041f\u043e\u044f\u0441\u043d\u0435\u043d\u0438\u0435:\n- \u041f\u0435\u0440\u0432",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5348.92,
+        "input_tokens": 143
+      }
+    },
+    {
+      "query_id": "18-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6930.21,
+        "input_tokens": 76
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1414.78,
+        "input_tokens": 130
+      }
+    },
+    {
+      "query_id": "18-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 7674.52,
+        "input_tokens": 80
+      },
+      "retrieved": {
+        "output": "1,2\n\n\u041e\u0431\u0430 \u043f\u0435\u0440\u0432\u044b\u0445 \u043f\u0443\u043d\u043a\u0442\u0430 \u043d\u0430\u043f\u0440\u044f",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5255.45,
+        "input_tokens": 147
+      }
+    },
+    {
+      "query_id": "18-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1140.89,
+        "input_tokens": 81
+      },
+      "retrieved": {
+        "output": "1,0\n\nExplanation:\n- Passage 1 directly addresses",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5100.27,
+        "input_tokens": 132
+      }
+    },
+    {
+      "query_id": "18-compare",
+      "answerable": true,
+      "gold": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2135.9,
+        "input_tokens": 123
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2172.15,
+        "input_tokens": 154
+      }
+    },
+    {
+      "query_id": "18-missing",
+      "answerable": false,
+      "gold": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 5602.02,
+        "input_tokens": 71
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1535.9,
+        "input_tokens": 147
+      }
+    },
+    {
+      "query_id": "19-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1277.23,
+        "input_tokens": 104
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 8678.59,
+        "input_tokens": 222
+      }
+    },
+    {
+      "query_id": "19-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1226.75,
+        "input_tokens": 87
+      },
+      "retrieved": {
+        "output": "1,2\n\nHowever, since the question is asking for",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5125.81,
+        "input_tokens": 141
+      }
+    },
+    {
+      "query_id": "19-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1214.55,
+        "input_tokens": 86
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 8658.97,
+        "input_tokens": 223
+      }
+    },
+    {
+      "query_id": "19-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1201.59,
+        "input_tokens": 84
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1979.81,
+        "input_tokens": 124
+      }
+    },
+    {
+      "query_id": "19-5",
+      "answerable": true,
+      "gold": {
+        "output": "2",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 1258.35,
+        "input_tokens": 107
+      },
+      "retrieved": {
+        "output": "1,2\n\n\u041f\u043e\u044f\u0441\u043d\u0435\u043d\u0438\u0435: \u0425\u043e\u0442\u044f \u0442\u0440",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5294.62,
+        "input_tokens": 174
+      }
+    },
+    {
+      "query_id": "20-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1203.61,
+        "input_tokens": 88
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1325.6,
+        "input_tokens": 123
+      }
+    },
+    {
+      "query_id": "20-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 7205.17,
+        "input_tokens": 78
+      },
+      "retrieved": {
+        "output": "1,2\n\u041f\u043e\u0441\u043b\u0435 \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u0430 \u043d\u0430 \u0440\u0443\u0441",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 5235.49,
+        "input_tokens": 134
+      }
+    },
+    {
+      "query_id": "20-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 7193.66,
+        "input_tokens": 78
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1307.75,
+        "input_tokens": 125
+      }
+    },
+    {
+      "query_id": "20-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1194.85,
+        "input_tokens": 82
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1485.9,
+        "input_tokens": 153
+      }
+    },
+    {
+      "query_id": "20-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1221.73,
+        "input_tokens": 90
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1547.29,
+        "input_tokens": 158
+      }
+    },
+    {
+      "query_id": "20-compare",
+      "answerable": true,
+      "gold": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2237.73,
+        "input_tokens": 137
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2245.59,
+        "input_tokens": 168
+      }
+    },
+    {
+      "query_id": "20-missing",
+      "answerable": false,
+      "gold": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 5601.96,
+        "input_tokens": 71
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1562.44,
+        "input_tokens": 154
+      }
+    },
+    {
+      "query_id": "21-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1237.17,
+        "input_tokens": 97
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1547.05,
+        "input_tokens": 149
+      }
+    },
+    {
+      "query_id": "21-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1306.66,
+        "input_tokens": 84
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1406.23,
+        "input_tokens": 120
+      }
+    },
+    {
+      "query_id": "21-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1265.26,
+        "input_tokens": 108
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1562.52,
+        "input_tokens": 165
+      }
+    },
+    {
+      "query_id": "21-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1163.34,
+        "input_tokens": 86
+      },
+      "retrieved": {
+        "output": "1,0\n\nExplanation:\n- \u041f\u0435\u0440\u0432\u044b\u0439 \u043f\u0443\u043d\u043a\u0442 \u043f\u0440\u044f\u043c\u043e \u043e\u0442",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 4687.73,
+        "input_tokens": 128
+      }
+    },
+    {
+      "query_id": "21-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1152.27,
+        "input_tokens": 88
+      },
+      "retrieved": {
+        "output": "1,2\n\n\u041e\u0434\u043d\u0430\u043a\u043e, \u043f\u0435\u0440\u0432\u044b\u0439 \u0432\u0430\u0440\u0438\u0430\u043d\u0442 (\u0447\u0430\u0441\u0442",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 4987.59,
+        "input_tokens": 141
+      }
+    },
+    {
+      "query_id": "22-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1129.04,
+        "input_tokens": 82
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1362.52,
+        "input_tokens": 127
+      }
+    },
+    {
+      "query_id": "22-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6750.73,
+        "input_tokens": 77
+      },
+      "retrieved": {
+        "output": "1,2\n\n\u041e\u0434\u043d\u0430\u043a\u043e, \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0435\u0440\u0432\u044b\u0439 \u043d\u043e\u043c\u0435\u0440 (",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 4928.16,
+        "input_tokens": 139
+      }
+    },
+    {
+      "query_id": "22-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 7010.08,
+        "input_tokens": 78
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1416.28,
+        "input_tokens": 137
+      }
+    },
+    {
+      "query_id": "22-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1231.82,
+        "input_tokens": 82
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1289.13,
+        "input_tokens": 128
+      }
+    },
+    {
+      "query_id": "22-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6356.43,
+        "input_tokens": 75
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1462.33,
+        "input_tokens": 125
+      }
+    },
+    {
+      "query_id": "22-compare",
+      "answerable": true,
+      "gold": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2095.84,
+        "input_tokens": 120
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2143.69,
+        "input_tokens": 145
+      }
+    },
+    {
+      "query_id": "22-missing",
+      "answerable": false,
+      "gold": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 3720.66,
+        "input_tokens": 63
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1334.78,
+        "input_tokens": 112
+      }
+    },
+    {
+      "query_id": "23-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1180.97,
+        "input_tokens": 96
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1447.43,
+        "input_tokens": 148
+      }
+    },
+    {
+      "query_id": "23-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1246.3,
+        "input_tokens": 83
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1939.95,
+        "input_tokens": 125
+      }
+    },
+    {
+      "query_id": "23-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1161.07,
+        "input_tokens": 88
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2102.38,
+        "input_tokens": 135
+      }
+    },
+    {
+      "query_id": "23-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1122.19,
+        "input_tokens": 81
+      },
+      "retrieved": {
+        "output": "1, 3",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2277.07,
+        "input_tokens": 125
+      }
+    },
+    {
+      "query_id": "23-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1141.86,
+        "input_tokens": 87
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1422.94,
+        "input_tokens": 132
+      }
+    },
+    {
+      "query_id": "24-1",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6638.67,
+        "input_tokens": 76
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1287.54,
+        "input_tokens": 117
+      }
+    },
+    {
+      "query_id": "24-2",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1156.83,
+        "input_tokens": 84
+      },
+      "retrieved": {
+        "output": "2\n\nThe question asks about which correction needs to be subtract",
+        "valid": false,
+        "refused": false,
+        "complete": false,
+        "elapsed_ms": 4927.35,
+        "input_tokens": 145
+      }
+    },
+    {
+      "query_id": "24-3",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6916.44,
+        "input_tokens": 77
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1986.5,
+        "input_tokens": 121
+      }
+    },
+    {
+      "query_id": "24-4",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 6992.79,
+        "input_tokens": 78
+      },
+      "retrieved": {
+        "output": "1, 2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2252.9,
+        "input_tokens": 124
+      }
+    },
+    {
+      "query_id": "24-5",
+      "answerable": true,
+      "gold": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 5631.95,
+        "input_tokens": 72
+      },
+      "retrieved": {
+        "output": "1",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1302.02,
+        "input_tokens": 119
+      }
+    },
+    {
+      "query_id": "24-compare",
+      "answerable": true,
+      "gold": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 1954.59,
+        "input_tokens": 106
+      },
+      "retrieved": {
+        "output": "1,2",
+        "valid": true,
+        "refused": false,
+        "complete": true,
+        "elapsed_ms": 2092.8,
+        "input_tokens": 148
+      }
+    },
+    {
+      "query_id": "24-missing",
+      "answerable": false,
+      "gold": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 3405.14,
+        "input_tokens": 63
+      },
+      "retrieved": {
+        "output": "0",
+        "valid": true,
+        "refused": true,
+        "complete": false,
+        "elapsed_ms": 1494.53,
+        "input_tokens": 145
+      }
+    }
+  ]
+}

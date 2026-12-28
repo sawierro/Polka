@@ -11,24 +11,24 @@ BATCH = 8
 INSTRUCTION = 'Instruct: Retrieve passages from books that answer the question.\nQuery: '
 
 
-def version(tags):
+def version(tags, *, name=NAME, quantization='Q8_0'):
     """Bind the index to the model manifest and the complete encoding contract."""
-    matches = [m for m in tags if isinstance(m, dict) and m.get('name') == NAME]
+    matches = [m for m in tags if isinstance(m, dict) and m.get('name') == name]
     if len(matches) != 1:
         return None
     item = matches[0]
     details = item.get('details')
     digest = item.get('digest')
-    if (item.get('remote_model') or item.get('remote_host') or item.get('model', NAME) != NAME
+    if (item.get('remote_model') or item.get('remote_host') or item.get('model', name) != name
             or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)
             or not isinstance(details, dict) or details.get('family') != 'qwen3'
-            or details.get('quantization_level') != 'Q8_0'):
+            or details.get('quantization_level') != quantization):
         return None
     contract = json.dumps([digest, DIMENSION, CONTEXT, INSTRUCTION, 'float32-le-l2-v1'])
-    return NAME + ':' + hashlib.sha256(contract.encode()).hexdigest()
+    return name + ':' + hashlib.sha256(contract.encode()).hexdigest()
 
 
-def encode(texts, *, query=False):
+def encode(texts, *, query=False, name=NAME):
     import numpy as np
     import engine
     from llm.gateway import local_slot
@@ -36,10 +36,10 @@ def encode(texts, *, query=False):
     if not texts or any(not isinstance(text, str) or not text.strip() for text in texts):
         raise ValueError('Нужен непустой текст для построения векторов.')
     inputs = [INSTRUCTION + text for text in texts] if query else list(texts)
-    request = dict(model=NAME, input=inputs, truncate=False, options={'num_ctx': CONTEXT})
+    request = dict(model=name, input=inputs, truncate=False, options={'num_ctx': CONTEXT})
     with local_slot:
         response = engine.ollama('embed', request, timeout=600)
-    if not isinstance(response, dict) or response.get('model') != NAME or response.get('error'):
+    if not isinstance(response, dict) or response.get('model') != name or response.get('error'):
         raise ValueError('Ollama вернул ответ другой модели или ошибку.')
     rows = response.get('embeddings')
     if not isinstance(rows, list) or len(rows) != len(inputs) or any(
