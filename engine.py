@@ -114,6 +114,8 @@ def init():
             PRIMARY KEY(signature,page,title));
         ''')
         con.executescript(editions.SCHEMA)
+        con.execute('CREATE TABLE IF NOT EXISTS detached_book(book_id INTEGER PRIMARY KEY,path TEXT,signature TEXT,removed TEXT)')
+        con.execute('CREATE TABLE IF NOT EXISTS library_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT,kind TEXT)')
 
 # Word forms for Russian plus English Porter stemming in FTS5.
 stop=set('как где почему что это за для при со по об о на ко от не или без во бы и а с к в у из ли через если когда будет быть что такое чем какой каком какая какое какие какому про где ли мне нам нужно нужно можно найти объясни расскажи покажи разница между есть они он она их ее мы ты я оно сделать делать означает значит тот этот а также был были этом этой те тому чем того так надо чем после до как то тому об этом вот how what is are it in on as of a an the or for and why does do was which please can explain about with from where to show find by when if me'.split())
@@ -198,7 +200,17 @@ def remember(con,bid,stamp):
     con.execute("INSERT OR REPLACE INTO book_files VALUES(?,?)",(bid,json.dumps(stamp)))
 
 def index(ocr=False, *, incremental=False, notify=None, candidates=None):
-    sources={p.relative_to(BOOKS).as_posix():p for p in sorted(files())}
+    if not BOOKS.is_dir():
+        raise OSError('Диск с книгами недоступен')
+    if candidates is None:
+        sources={p.relative_to(BOOKS).as_posix():p for p in sorted(files())}
+    else:
+        sources={}
+        for name,expected in candidates.items():
+            path=BOOKS/name
+            if (expected is not None and not path.is_symlink() and path.is_file()
+                    and path.resolve().is_relative_to(BOOKS.resolve()) and readers.suffix(path) in readers.EXT):
+                sources[name]=path
     with database() as con:
         old={r['path']:dict(r) for r in con.execute('SELECT * FROM books')}
     missing=old.keys()-sources.keys()
@@ -216,6 +228,7 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
         if row['signature']:
             matches.setdefault((row['signature'],readers.suffix(Path(name))),[]).append(name)
     hashes={}
+    destinations={}
     for p in found:
         if not matches:
             break
@@ -233,7 +246,14 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
         options=matches.get((signature,readers.suffix(p)))
         if not options or file_stamp(p)!=stamp:
             continue
-        name=options.pop()
+        if len(options)==1:
+            destinations.setdefault(options[0],[]).append((rel,p,stamp))
+    for name,targets in destinations.items():
+        if len(targets)!=1:
+            continue
+        rel,p,stamp=targets[0]
+        if file_stamp(p)!=stamp or (BOOKS/name).exists():
+            continue
         bid=old[name]['id']
         with database() as con:
             con.execute("UPDATE books SET path=? WHERE id=?",(rel,bid))
@@ -248,8 +268,11 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
         with database() as con:
             for name in missing:
                 # A rescan may have found a replacement since the watcher ran.
-                if (BOOKS/name).exists() and name in {p.relative_to(BOOKS).as_posix() for p in files()}:
+                if not BOOKS.is_dir():
+                    raise OSError('Диск с книгами недоступен')
+                if (BOOKS/name).exists():
                     continue
+                con.execute('INSERT INTO detached_book SELECT id,path,signature,CURRENT_TIMESTAMP FROM books WHERE path=?',(name,))
                 con.execute("DELETE FROM books WHERE path=?",(name,))
                 removed+=1
     for i,p in enumerate(found,1):
@@ -280,10 +303,14 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
                     progress(message=f'{stage} · {label} · стр. {n} из {total}',count=n-1,total=total)
             # Keep OCR outside the SQLite write transaction so searching stays available.
             extracted = list(readers.read(p,ocr,page,stats))
-            if file_stamp(p)!=stamp or digest(p)!=signature:
+            if file_stamp(p)!=stamp or digest(p)!=signature or file_stamp(p)!=stamp:
                 continue
             progress(message='Индекс по словам · '+label,count=i-1,total=len(found))
             with database() as con:
+                con.execute('BEGIN IMMEDIATE')
+                live=con.execute('SELECT id,signature FROM books WHERE path=?',(rel,)).fetchone()
+                if (tuple(live) if live else None) != ((prev['id'],prev['signature']) if prev else None):
+                    continue
                 if prev:
                     bid=prev['id']
                     con.execute("DELETE FROM chunks WHERE book=?",(bid,))

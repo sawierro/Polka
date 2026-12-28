@@ -16,3 +16,4 @@ safetensors==0.8.0
 onnxruntime-gpu==1.20.2
 opencv-python-headless==4.11.0.86
 nvidia-nvjitlink-cu12==12.9.86
+watchdog==6.0.0
