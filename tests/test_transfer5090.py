@@ -39,7 +39,7 @@ class TransferTest(unittest.TestCase):
                     transfer.calculate(self.db, 'model', request)
                 encode.side_effect = None
                 transfer.calculate(self.db, 'model', request)
-                encode.assert_called_with(['два'], transport=request)
+                encode.assert_called_with(['два'], name='model', transport=request)
         transfer.export(self.db, 'model', self.path)
         with self.db:
             self.assertEqual(transfer.restore(self.db, 'model', self.path), 2)
@@ -61,3 +61,32 @@ class TransferTest(unittest.TestCase):
                 with self.assertRaises(ValueError), self.db:
                     transfer.restore(self.db, 'other' if failure == 'model' else 'model', self.path)
                 self.assertEqual(self.db.execute('SELECT model FROM vec').fetchall(), [('old',)])
+
+    def test_auto_bf16_and_query(self):
+        import engine
+        tags = [dict(name=name, digest=digit*64, details={'quantization_level': fmt})
+                for name, digit, fmt in [('one:latest', 'a', 'Q4_K_M'), ('custom:latest', 'b', 'BF16')]]
+
+        def request(endpoint, body=None):
+            if endpoint == 'tags':
+                return {'models': tags}
+            return {'capabilities': ['embedding'], 'model_info': {'qwen3.embedding_length': 4096}}
+
+        version = transfer.select_model(request)
+        self.assertTrue(version.startswith('custom:latest:'))
+        with patch.object(engine, 'imported_encoder', return_value=version), patch.object(engine.encoder, 'encode') as encode:
+            self.assertEqual(engine.current_encoder(tags), version)
+            self.assertIsNone(engine.current_encoder(tags[:1]))
+            engine.make_vectors(['тест'], True)
+            encode.assert_called_once_with(['тест'], query=True, name='custom:latest')
+
+    def test_model_folder(self):
+        with patch.object(transfer, 'ROOT', self.path.parent):
+            folder = self.path.parent/'MODEL'/'nested'
+            (folder/'manifests').mkdir(parents=True)
+            (folder/'blobs').mkdir()
+            self.assertEqual(transfer.find_models(), folder.resolve())
+            file = folder/'arbitrary.GGUF'
+            file.write_bytes(b'GGUFtest')
+            self.assertEqual(transfer.supplied_model(), file)
+            self.assertEqual(transfer.find_models(), self.path.parent/'worker-models')

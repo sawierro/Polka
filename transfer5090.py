@@ -4,6 +4,7 @@ import hashlib
 import os
 import http.client
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import struct
@@ -68,31 +69,101 @@ def restore(db, model, path):
         if not count or stream.read(33) != checksum.digest():
             raise ValueError('Неверная сумма или число фрагментов.')
         db.execute('DELETE FROM vec_stage')
+        db.execute('CREATE TABLE IF NOT EXISTS imported_encoder(id INTEGER PRIMARY KEY, version TEXT)')
+        db.execute('INSERT OR REPLACE INTO imported_encoder VALUES(1,?)', (model,))
         editions.publish(db, model, semantic.DIMENSION)
         return count
 
 
+def supplied_model():
+    files = sorted((ROOT/'MODEL').rglob('*.gguf'))
+    if len(files) > 1:
+        raise ValueError('Оставьте в MODEL один GGUF модели эмбеддингов.')
+    return files[0] if files else None
+
+
+def register_gguf(request, file, store, *, permanent=False):
+    print('Проверяю GGUF / Checking GGUF:', file.name, flush=True)
+    with file.open('rb') as stream:
+        if stream.read(4) != b'GGUF':
+            raise ValueError('Файл не в формате GGUF.')
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    name = 'polka-embedding:' + digest[:24]
+    blob = store/'blobs'/('sha256-' + digest)
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    if not blob.exists():
+        if not permanent:
+            try:
+                blob.hardlink_to(file)
+            except OSError:
+                pass
+        if not blob.exists():
+            temporary = blob.with_suffix('.part')
+            shutil.copyfile(file, temporary)
+            temporary.replace(blob)
+    if not any(item['name'] == name for item in request('tags')['models']):
+        request('create', {'model': name, 'files': {'model.gguf': 'sha256:' + digest}, 'stream': False})
+    return name
+
+
 def find_models():
-    manifest = Path('manifests/registry.ollama.ai/library') / semantic.NAME.replace(':', '/')
+    inbox = ROOT/'MODEL'
+    if supplied_model():
+        return ROOT/'worker-models'
+    if inbox.exists():
+        for manifests in inbox.rglob('manifests'):
+            if (manifests.parent/'blobs').is_dir():
+                return manifests.parent.resolve()
+
     roots = [ROOT/'models', ROOT.parent/'models', Path.home()/'.ollama/models']
     if os.getenv('OLLAMA_MODELS'):
         roots.insert(0, Path(os.environ['OLLAMA_MODELS']))
-    expected = (ROOT/'digest.txt').read_text().strip()
-    for folder in roots:
-        path = folder / manifest
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-            continue
-        model = json.loads(path.read_bytes())
-        for part in [model['config'], *model['layers']]:
-            blob = folder/'blobs'/part['digest'].replace(':', '-')
-            if not blob.is_file() or blob.stat().st_size != part['size']:
-                break
-            with blob.open('rb') as stream:
-                if 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest() != part['digest']:
-                    break
-        else:
+    available = [folder for folder in roots if (folder/'manifests').is_dir() and (folder/'blobs').is_dir()]
+    for folder in available:
+        if any('embed' in str(path.relative_to(folder)).lower()
+               for path in (folder/'manifests').rglob('*') if path.is_file()):
             return folder.resolve()
-    raise ValueError(f'Нужна {semantic.NAME}. Укажите в OLLAMA_MODELS папку с manifests и blobs.')
+    if available:
+        return available[0].resolve()
+    raise ValueError('Укажите в OLLAMA_MODELS папку с manifests и blobs.')
+
+
+def select_model(request, selected=None):
+    tags = request('tags')['models']
+    choices = {}
+    for item in tags:
+        name = item.get('name')
+        if selected and name != selected:
+            continue
+        if not name or not semantic.version(tags, name=name, quantization=None):
+            continue
+        info = request('show', {'model': name})
+        capabilities = info.get('capabilities')
+        if capabilities and 'embedding' not in capabilities:
+            continue
+        if not capabilities and 'embed' not in name.lower():
+            continue
+        sizes = [v for k, v in info.get('model_info', {}).items() if k.endswith('.embedding_length')]
+        if sizes and semantic.DIMENSION not in sizes:
+            continue
+        choices[name] = item['details'].get('quantization_level', '')
+    if not choices:
+        raise ValueError(f'Нет локальной модели эмбеддингов Ollama на {semantic.DIMENSION} чисел.')
+    preferred = [name for name, fmt in choices.items() if fmt.upper() == 'BF16']
+    if len(preferred) == 1:
+        name = preferred[0]
+    elif len(choices) == 1:
+        name = next(iter(choices))
+    else:
+        for index, (tag, fmt) in enumerate(choices.items(), 1):
+            print(index, tag, fmt)
+        number = int(input('Выберите номер модели / Select model: '))
+        if not 1 <= number <= len(choices):
+            raise ValueError('Неверный номер модели.')
+        name = list(choices)[number-1]
+    print(name, choices[name], flush=True)
+    return semantic.version(tags, name=name, quantization=None)
 
 
 @contextmanager
@@ -115,7 +186,9 @@ def server():
                 raise RuntimeError(data.get('error', response.status))
             return data
 
-    env = dict(os.environ, OLLAMA_HOST=host, OLLAMA_MODELS=str(find_models()), OLLAMA_NOPRUNE='1',
+    store = find_models()
+    store.mkdir(exist_ok=True)
+    env = dict(os.environ, OLLAMA_HOST=host, OLLAMA_MODELS=str(store), OLLAMA_NOPRUNE='1',
                CUDA_VISIBLE_DEVICES=device, OLLAMA_NO_CLOUD='1', OLLAMA_NUM_PARALLEL='1')
     with (ROOT/'worker.log').open('ab') as log:
         proc = subprocess.Popen([str(ROOT/'models/ollama/ollama.exe'), 'serve'], env=env,
@@ -129,7 +202,9 @@ def server():
                 except OSError:
                     time.sleep(.25)
                     continue
-                yield request
+                file = supplied_model()
+                selected = register_gguf(request, file, store) if file else None
+                yield request, selected
                 return
             raise RuntimeError('Проверьте worker.log и папку models.')
         finally:
@@ -137,14 +212,15 @@ def server():
             proc.wait()
 
 
-def gpu_check(request):
+def gpu_check(request, name):
     for item in request('ps')['models']:
-        if item['name'] == semantic.NAME and item['size_vram'] == item['size'] > 0:
+        if item['name'] == name and item['size_vram'] == item['size'] > 0:
             return
     raise RuntimeError('Модель не загружена полностью на GPU. См. worker.log.')
 
 
 def calculate(db, model, request):
+    name = model.rsplit(':', 1)[0]
     db.execute('CREATE TABLE IF NOT EXISTS profile(model TEXT)')
     if not db.execute('SELECT 1 FROM profile WHERE model=?', (model,)).fetchone():
         db.execute('UPDATE chunks SET vec=NULL')
@@ -160,11 +236,11 @@ def calculate(db, model, request):
     while done < total:
         batch = db.execute('SELECT id,body FROM chunks WHERE id>? AND vec IS NULL ORDER BY id LIMIT ?',
                            (last, semantic.BATCH)).fetchall()
-        vectors = semantic.encode([body for _, body in batch], transport=request)
+        vectors = semantic.encode([body for _, body in batch], name=name, transport=request)
         completed = done + len(batch)
         if done == initial or completed == total or time.monotonic() - report >= 10:
-            gpu_check(request)
-            if semantic.version(request('tags')['models']) != model:
+            gpu_check(request, name)
+            if semantic.version(request('tags')['models'], name=name, quantization=None) != model:
                 raise ValueError('Модель изменилась.')
             report = time.monotonic()
             rate = (completed-initial) / max(report-start, .001)
@@ -184,12 +260,8 @@ def run():
     import ctypes
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     with closing(sqlite3.connect(job)) as db:
-        with server() as request:
-            models = request('tags')['models']
-            model = semantic.version(models)
-            if not model or (ROOT/'digest.txt').read_text() not in [
-                    m['digest'] for m in models if m['name'] == semantic.NAME]:
-                raise ValueError('Проверьте локальную модель Ollama.')
+        with server() as (request, selected):
+            model = select_model(request, selected)
             calculate(db, model, request)
         export(db, model, ROOT/RESULT)
     print('Готово. Верните файл', ROOT/RESULT)
@@ -201,9 +273,19 @@ def install():
     if not engine.DB.is_file():
         raise FileNotFoundError(engine.DB)
     local_server.start()
-    model = engine.embedding_version()
-    if not model:
-        raise ValueError('Нет локальной модели ' + semantic.NAME)
+    file = supplied_model()
+    if file:
+        register_gguf(lambda endpoint, body=None: engine.ollama(endpoint, body, timeout=600),
+                      file, ROOT/'models', permanent=True)
+    tags = engine.local_models()
+    with (ROOT/RESULT).open('rb') as stream:
+        signature = stream.read(len(header('')))
+    for item in tags:
+        model = semantic.version(tags, name=item.get('name'), quantization=None)
+        if model and header(model) == signature:
+            break
+    else:
+        raise ValueError('Установите ту же модель Ollama, которой рассчитаны векторы. Проверьте файл результата.')
     with engine.database() as db:
         count = restore(db, model, ROOT/RESULT)
     print(f'Готово. Импортировано векторов: {count}')

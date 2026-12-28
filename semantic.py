@@ -21,8 +21,9 @@ def version(tags, *, name=NAME, quantization='Q4_K_M'):
     digest = item.get('digest')
     if (item.get('remote_model') or item.get('remote_host') or item.get('model', name) != name
             or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)
-            or not isinstance(details, dict) or details.get('family') != 'qwen3'
-            or details.get('quantization_level') != quantization):
+            or not isinstance(details, dict)
+            or (quantization is not None and (details.get('family') != 'qwen3'
+                                              or details.get('quantization_level') != quantization))):
         return None
     contract = json.dumps([digest, DIMENSION, CONTEXT, INSTRUCTION, 'float32-le-l2-v1'])
     return name + ':' + hashlib.sha256(contract.encode()).hexdigest()
@@ -48,10 +49,10 @@ def encode(texts, *, query=False, name=NAME, transport=None):
     if not isinstance(rows, list) or len(rows) != len(inputs) or any(
             not isinstance(row, list) or len(row) != DIMENSION
             or any(type(x) not in (int, float) for x in row) for row in rows):
-        raise ValueError('Неверное число или размерность векторов Qwen.')
+        raise ValueError('Неверное число или размерность векторов модели.')
     with np.errstate(over='ignore', invalid='ignore'):
         matrix = np.asarray(rows, dtype='<f4')
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     if not np.isfinite(norms).all() or (norms == 0).any():
-        raise ValueError('Qwen вернул нулевой или некорректный вектор.')
+        raise ValueError('Сервер вернул нулевой или некорректный вектор.')
     return matrix / norms

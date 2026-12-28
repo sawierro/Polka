@@ -56,15 +56,33 @@ def local_models():
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
+def imported_encoder():
+    if DB.is_file():
+        with database() as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_encoder'").fetchone():
+                row = db.execute('SELECT version FROM imported_encoder WHERE id=1').fetchone()
+                if row:
+                    return row[0]
+    return None
+
+
+def current_encoder(items):
+    profile = imported_encoder()
+    if not profile:
+        return encoder.version(items)
+    version = encoder.version(items, name=profile.rsplit(':', 1)[0], quantization=None)
+    return version if version == profile else None
+
+
 def embedding_version():
-    return encoder.version(local_models())
+    return current_encoder(local_models())
 
 
 def models():
     items = local_models()
     ready = {x['name']: x.get('digest', '') for x in items if x.get('name') in (CHAT, STRONG)
              and not x.get('remote_model') and not x.get('remote_host')}
-    version = encoder.version(items)
+    version = current_encoder(items)
     if version:
         ready[EMBED] = version
     return ready
@@ -358,6 +376,9 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
     return done
 
 def make_vectors(texts, query=False):
+    profile = imported_encoder()
+    if profile:
+        return encoder.encode(texts, query=query, name=profile.rsplit(':', 1)[0])
     return encoder.encode(texts, query=query)
 
 

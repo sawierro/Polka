@@ -1,5 +1,4 @@
-"""Build an offline Windows worker for indexed passages using an existing Qwen model."""
-import hashlib
+"""Build an offline Windows worker for indexed passages using local Ollama."""
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -7,11 +6,9 @@ import sys
 import tempfile
 import zipfile
 
-import semantic
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
-MANIFEST = Path('models/manifests/registry.ollama.ai/library') / semantic.NAME.replace(':', '/')
 ARCHIVE = DATA / 'Polka5090.zip'
 
 
@@ -38,13 +35,12 @@ def pack():
         subprocess.run(['curl.exe', '-fLSs', 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip',
                         '-o', str(runtime.with_suffix('.tmp'))], check=True)
         runtime.with_suffix('.tmp').replace(runtime)
-    manifest = (ROOT / MANIFEST).read_bytes()
     with tempfile.TemporaryDirectory(dir=DATA) as folder:
         work = Path(folder)
         snapshot(work / 'job.db')
         with zipfile.ZipFile(work / ARCHIVE.name, 'w', allowZip64=True) as archive:
+            archive.mkdir('MODEL/')
             archive.write(work / 'job.db', 'job.db')
-            archive.writestr('digest.txt', hashlib.sha256(manifest).hexdigest())
             with zipfile.ZipFile(runtime) as python:
                 for name in python.namelist():
                     content = python.read(name)
