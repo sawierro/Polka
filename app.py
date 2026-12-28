@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                 result=d
             else:
                 result=json.loads(project_file.read_text('utf8')) if project_file.exists() else {'folders':[]}
-        elif self.path=='/state':result=e.inventory()
+        elif self.path=='/state':result=e.inventory(probe_model=True)
         elif self.path=='/translate':
             import offline
             text=d['text']
@@ -301,7 +301,10 @@ def main():
     e.init()
     if a.index or a.embed:
         if a.index:e.index(a.ocr)
-        if a.embed:e.embed()
+        if a.embed:
+            import local_server
+            local_server.start()
+            e.embed()
         print(e.status['message']);return
     import local_server
     try:

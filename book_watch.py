@@ -11,9 +11,10 @@ class BookWatcher:
         self.thread=threading.Thread(target=self.run,name="books-watch",daemon=True)
         self.previous=None
         self.submitted={}
+        model = e.embedding_version()
         with e.database() as db:
-            self.resume=db.execute("SELECT count(*) FROM chunks").fetchone()[0]!=db.execute(
-                "SELECT count(*) FROM vec").fetchone()[0]
+            self.resume = bool(model and e.vector_count(db, model) !=
+                               db.execute("SELECT count(*) FROM chunks").fetchone()[0])
 
     def scan(self):
         current={}

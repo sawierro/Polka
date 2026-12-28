@@ -2,9 +2,8 @@
 import os, re, time, sqlite3, json, math, hashlib, threading
 import urllib.request, urllib.error
 from pathlib import Path
-from array import array
 from contextlib import contextmanager
-from functools import lru_cache
+import semantic as encoder
 from llm import validation as generation, gateway, registry
 import readers
 import excerpts
@@ -13,7 +12,7 @@ ROOT=Path(__file__).resolve().parent
 BOOKS=ROOT/'books'
 STATE=ROOT/'data'
 DB=STATE/'shelf.sqlite3'
-EMBED='potion-multilingual-128M'
+EMBED=encoder.NAME
 CHAT='qwen2.5:3b'
 STRONG='qwen2.5:14b-instruct-q3_K_M'
 OLLAMA='http://127.0.0.1:11439/api/'
@@ -46,32 +45,28 @@ def generate_local(endpoint,body,timeout):
     return gateway.call("ollama",body,timeout,
                         lambda seconds:generation.local_call(ollama,endpoint,body,seconds))
 
-@lru_cache(maxsize=8)
-def file_version(path,stamp):
-    return digest(path,cancellable=False)
+def local_models():
+    try:
+        payload = ollama('tags', timeout=1.5)
+    except ValueError:
+        return []
+    items = payload.get('models') if isinstance(payload, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
 def embedding_version():
-    components=['mean-pool/l2/float32/256/v2']
-    for name in ('model.safetensors','tokenizer.json'):
-        path=ROOT/'models/potion'/name
-        try:
-            stat=path.stat()
-            components.append(file_version(path,(stat.st_size,stat.st_ino,stat.st_ctime_ns,stat.st_mtime_ns)))
-        except OSError:
-            return None
-    return EMBED+':'+hashlib.sha256('|'.join(components).encode()).hexdigest()
+    return encoder.version(local_models())
 
 
 def models():
-    version=embedding_version()
-    ready = {EMBED:version} if version else {}
-    try:
-        items=ollama('tags',timeout=1.5).get('models',[])
-        ready.update({x['name']:x.get('digest','') for x in items if x['name'] in (CHAT,STRONG) and not x.get('remote_model') and not x.get('remote_host')})
-    except ValueError:
-        pass
+    items = local_models()
+    ready = {x['name']: x.get('digest', '') for x in items if x.get('name') in (CHAT, STRONG)
+             and not x.get('remote_model') and not x.get('remote_host')}
+    version = encoder.version(items)
+    if version:
+        ready[EMBED] = version
     return ready
+
 
 @contextmanager
 def database():
@@ -95,6 +90,7 @@ def init():
         CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title,loc,body,tokenize='porter unicode61');
         CREATE TRIGGER IF NOT EXISTS clean AFTER DELETE ON chunks BEGIN DELETE FROM words WHERE rowid=old.id; END;
         CREATE TABLE IF NOT EXISTS vec(id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,model TEXT,vec BLOB);
+        CREATE TABLE IF NOT EXISTS vec_stage(id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,model TEXT,vec BLOB);
         CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,stamp INTEGER,data TEXT);
         CREATE TABLE IF NOT EXISTS reader_position(
             book INTEGER REFERENCES books(id) ON DELETE CASCADE, signature TEXT, page INTEGER, scroll INTEGER,
@@ -305,13 +301,6 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
                 if not number:raise ValueError('Нет текста. Для сканов включи OCR.' if readers.suffix(p)=='.pdf' else 'Нет доступного текста')
                 con.execute('UPDATE books SET thin=?,ocr=?,n=? WHERE id=?',(stats['thin'],stats['ocr'],number,bid))
             done+=1
-            if ocr and not incremental:
-                try:
-                    embed()
-                except InterruptedError:
-                    raise
-                except Exception as error:
-                    progress(error=str(error))
         except InterruptedError:raise
         except Exception as ex:
             if isinstance(ex,ImportError):ex=ValueError('Зависимость не установлена. Запусти Setup.cmd.')
@@ -335,45 +324,60 @@ def index(ocr=False, *, incremental=False, notify=None, candidates=None):
     progress(count=len(found),total=len(found),message=f'Обновлено: {done}. Всего файлов: {len(found)}.')
     return done
 
-def make_vectors(texts,query=False):
-    from semantic import encode
-    return encode(texts)
+def make_vectors(texts, query=False):
+    return encoder.encode(texts, query=query)
+
+
+def vector_count(con, model, table='vec'):
+    return con.execute(f'SELECT count(*) FROM {table} WHERE model=? AND length(vec)=?',
+                       (model, encoder.BYTES)).fetchone()[0]
+
 
 def embed():
-    digest_id=embedding_version()
-    if not digest_id:raise ValueError('Отсутствуют локальные веса '+EMBED)
+    """Resume a replacement in vec_stage. Keep the existing index until publication."""
+    model = embedding_version()
+    if not model:
+        raise ValueError(f'Нужна локальная {EMBED}. Запусти InstallEmbedding.cmd.')
     with database() as con:
-        con.execute('''CREATE TABLE IF NOT EXISTS vec_stage(
-            id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
-            model TEXT, vec BLOB)''')
-        con.execute('DELETE FROM vec_stage WHERE model<>?',(digest_id,))
-        rebuilding=bool(con.execute('SELECT 1 FROM vec WHERE model<>? LIMIT 1',(digest_id,)).fetchone())
-        table='vec_stage' if rebuilding else 'vec'
-        total=con.execute('SELECT count(*) FROM chunks').fetchone()[0]
-        n=con.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
-    start=n if status['task']=='auto' else 0
-    while n<total:
+        con.execute('BEGIN IMMEDIATE')
+        rebuilding = bool(con.execute('SELECT 1 FROM vec WHERE model IS NOT ? LIMIT 1', (model,)).fetchone())
+        table = 'vec_stage' if rebuilding else 'vec'
+        con.execute(f'DELETE FROM {table} WHERE model IS NOT ? OR length(vec) IS NOT ?',
+                    (model, encoder.BYTES))
+        total = con.execute('SELECT count(*) FROM chunks').fetchone()[0]
+        n = vector_count(con, model, table)
+    while n < total:
         check()
-        progress(message=f'Индекс по смыслу · фрагментов: {n-start} из {total-start}',count=n-start,total=total-start)
+        progress(message=f'Qwen3 Embedding · {n} из {total} фрагментов', count=n, total=total)
         with database() as con:
-            batch=con.execute(f'SELECT id,body FROM chunks WHERE id NOT IN (SELECT id FROM {table}) ORDER BY id LIMIT 256').fetchall()
-        if not batch:break
-        vecs=make_vectors([r['body'] for r in batch])
-        if len(vecs)!=len(batch) or embedding_version()!=digest_id:
-            raise ValueError('Изменился энкодер. Повторите индексацию.')
+            batch = con.execute(f'SELECT id,body FROM chunks WHERE id NOT IN (SELECT id FROM {table}) '
+                                'ORDER BY id LIMIT ?', (encoder.BATCH,)).fetchall()
+        if not batch:
+            break
+        vectors = make_vectors([r['body'] for r in batch])
+        check()
+        if len(vectors) != len(batch) or embedding_version() != model:
+            raise ValueError('Модель изменилась во время индексации. Повтори запуск.')
         with database() as con:
-            con.executemany(f'INSERT OR REPLACE INTO {table} VALUES(?,?,?)',[(r['id'],digest_id,v.tobytes()) for r,v in zip(batch,vecs)])
-        n+=len(batch)
-    if rebuilding:
-        with database() as con:
-            con.execute('BEGIN IMMEDIATE')
-            if con.execute('SELECT 1 FROM chunks c LEFT JOIN vec_stage s ON c.id=s.id AND s.model=? WHERE s.id IS NULL LIMIT 1',(digest_id,)).fetchone():
-                raise ValueError('Индекс ещё не достроен.')
-            check()
-            con.execute('DELETE FROM vec')
-            con.execute('INSERT INTO vec SELECT * FROM vec_stage WHERE model=?',(digest_id,))
-            con.execute('DELETE FROM vec_stage')
-    progress(message=f'Готово: {n} фрагментов с векторами.',count=n,total=total)
+            con.executemany(f'INSERT INTO {table}(id,model,vec) VALUES(?,?,?)',
+                            [(r['id'], model, v.tobytes()) for r, v in zip(batch, vectors)])
+        n += len(batch)
+    check()
+    if embedding_version() != model:
+        raise ValueError('Модель изменилась до публикации индекса.')
+    with database() as con:
+        con.execute('BEGIN IMMEDIATE')
+        total = con.execute('SELECT count(*) FROM chunks').fetchone()[0]
+        if vector_count(con, model, table) != total:
+            raise ValueError('Библиотека изменилась. Продолжи индексацию.')
+        if rebuilding:
+            con.execute('ALTER TABLE vec RENAME TO vec_previous')
+            con.execute('ALTER TABLE vec_stage RENAME TO vec')
+            con.execute('CREATE TABLE vec_stage(id INTEGER PRIMARY KEY REFERENCES chunks(id) '
+                        'ON DELETE CASCADE,model TEXT,vec BLOB)')
+            con.execute('DROP TABLE vec_previous')
+        check()
+    progress(message=f'Готово: {total} фрагментов с векторами.', count=total, total=total)
 
 
 def launch(task,ocr=False, *, candidates=None):
@@ -386,6 +390,9 @@ def launch(task,ocr=False, *, candidates=None):
             else:
                 automatic=task=='auto'
                 updated=index(ocr,incremental=automatic,candidates=candidates)
+                if automatic and not embedding_version():
+                    progress(message=f'Поиск по словам готов. Для поиска по смыслу установи {EMBED}.')
+                    return
                 embed()
                 if automatic:
                     progress(message=f"Автоиндексация завершена · обновлено файлов: {updated} · все фрагменты с векторами")
@@ -398,14 +405,20 @@ def launch(task,ocr=False, *, candidates=None):
             worker.release()
     threading.Thread(target=run,daemon=True).start()
 
-def inventory():
+def inventory(*, probe_model=False):
+    # Reading the catalogue alone must work without Ollama or network access.
+    model = embedding_version() if probe_model else None
     with database() as con:
         rows=[dict(r) for r in con.execute('SELECT * FROM books ORDER BY path COLLATE NOCASE')]
-        nv=con.execute('SELECT count(*) FROM vec WHERE model=?',(embedding_version(),)).fetchone()[0]
+        if probe_model:
+            nv = vector_count(con, model) if model else 0
+        else:
+            nv = con.execute('SELECT count(*) FROM vec WHERE length(vec)=?', (encoder.BYTES,)).fetchone()[0]
         notes=[dict(r) for r in con.execute("SELECT id,stamp,json_extract(data,'$.question') AS question FROM notes ORDER BY id DESC")]
     current=dict(status)
     current['recent']=bool(current.get('finished') and time.monotonic()-current['finished']<15)
-    return {'books':rows,'total':sum(b['n'] for b in rows),'vectors':nv,'status':current,'notes':notes,'ocr':readers.gpu_ocr_available()}
+    return {'books':rows,'total':sum(b['n'] for b in rows),'vectors':nv,'embed_ready':bool(model),
+            'status':current,'notes':notes,'ocr':readers.gpu_ocr_available()}
 
 def scope(ids,table):
     if not ids:return ('',[])
@@ -467,32 +480,33 @@ def lexical(con,query,ids):
         ranks.append(((-row['score']+.01)*factor,row['id']))
     return [i for _,i in sorted(ranks,reverse=True)]
 
-# Only normalized Potion vectors enter this ranking. Absolute similarity is lost after fusion.
-MIN_SIMILARITY = 0.20
-
-
-def vector_search(con,q,ids,model):
+def vector_search(con, q, ids, model):
     import heapq
-    clause,args=scope(ids,'c')
-    stmt='SELECT v.id,v.vec FROM vec v JOIN chunks c ON c.id=v.id WHERE v.model=?'+clause
-    params=[model]+args
-    if not con.execute(stmt+' LIMIT 1',params).fetchone():return []
-    vec=make_vectors([q],True)[0]
-    if embedding_version()!=model:return []
-    cur=con.execute(stmt,params)
-    try:import numpy as np
-    except ImportError:np=None
+    import numpy as np
+
+    clause, args = scope(ids, 'c')
+    stmt = 'SELECT v.id,v.vec FROM vec v JOIN chunks c ON c.id=v.id WHERE v.model=?'+clause
+    params = [model]+args
+    if not con.execute(stmt+' LIMIT 1', params).fetchone():
+        return []
+    vec = make_vectors([q], True)[0]
+    if embedding_version() != model:
+        raise ValueError('Модель изменилась во время поиска.')
+    cur = con.execute(stmt, params)
+
     def scores():
-        while rows:=cur.fetchmany(512):
-            if any(len(r['vec'])!=4*len(vec) for r in rows):raise ValueError('Размер векторов изменился. Обнови смысловой индекс.')
-            if np is not None:
-                matrix=np.frombuffer(b''.join(r['vec'] for r in rows),dtype=np.float32).reshape(len(rows),-1)
-                for r,sc in zip(rows,np.einsum('ij,j->i',matrix,vec)):yield (float(sc),r['id'])
-            else:
-                for r in rows:
-                    v=array('f');v.frombytes(r['vec'])
-                    yield (sum(a*b for a,b in zip(vec,v)),r['id'])
-    return [i for similarity,i in heapq.nlargest(150,scores()) if similarity>=MIN_SIMILARITY]
+        while rows := cur.fetchmany(512):
+            if any(not isinstance(r['vec'], bytes) or len(r['vec']) != 4*len(vec) for r in rows):
+                raise ValueError('Размер векторов изменился. Обнови смысловой индекс.')
+            matrix = np.frombuffer(b''.join(r['vec'] for r in rows), dtype='<f4').reshape(len(rows), -1)
+            values = np.einsum('ij,j->i', matrix, vec)
+            if not np.isfinite(values).all():
+                raise ValueError('Повреждён смысловой индекс.')
+            for row, value in zip(rows, values):
+                yield float(value), row['id']
+
+    return [key for _, key in heapq.nlargest(150, scores())]
+
 
 def is_reference_list(body):
     # Page numbers alone are unreliable across PDF editions. Look for dotted leaders
@@ -539,7 +553,8 @@ def retrieval(q,ids,semantic,limit=6,*,scoped=False,reranking=False):
                     if unindexed:
                         warn='Часть книг пока доступна только по словам. Обнови смысловой индекс.'
                 else:
-                    warn='Смысловой поиск недоступен для этой подборки. Использован поиск по словам.'
+                    warn=(f'Установи {EMBED} через InstallEmbedding.cmd. Доступен поиск по словам.' if not model
+                          else 'Для выбранных книг ещё нет векторов Qwen. Использован поиск по словам.')
             except Exception as ex:warn='Ошибка смыслового поиска. Использован поиск по словам. '+str(ex)[:170]
         rank={}
         for seq,weight in [(lex,1),(vec,1.15),(precise,2.4)]:

@@ -272,7 +272,7 @@ function renderNotes(){
  }
 }
 function buttons(){
-  if(models.models.includes(models.embed)&&state.vectors&&!$('semantic').dataset.changed)$('semantic').checked=true;
+  if(state.embed_ready&&state.vectors&&!$('semantic').dataset.changed)$('semantic').checked=true;
  const indexing=!!state.status.task||importing;
  $('projects').inert=busy||importing||!ready;
  $('compare').disabled=editing||busy||!picked().length;
@@ -281,8 +281,8 @@ function buttons(){
  $('bookList').inert=$('scope').inert=busy;
  $('all').disabled=$('clear').disabled=busy;
  $('index').disabled=$('reload').disabled=busy||indexing;
- $('embed').disabled=busy||indexing||!state.total||!models.models.includes(models.embed);
- $('semantic').disabled=!state.vectors||!models.models.includes(models.embed)||busy;
+ $('embed').disabled=busy||indexing||!state.total||!state.embed_ready;
+ $('semantic').disabled=!state.vectors||!state.embed_ready||busy;
  $('synth').disabled=busy;
  $('strongModel').disabled=busy;
  $('strongModel').parentNode.title=models.models.includes(models.strong)?'Ответы и саммари на этом компьютере · GPU и ОЗУ':'Для запуска нужна локальная Qwen 14B';
@@ -291,7 +291,7 @@ function buttons(){
  $('pin').disabled=busy||!result;
  $('ocr').disabled=!state.ocr;
  $('counts').textContent=state.total+' фрагм. · '+state.vectors+' с векторами';
- $('embedInfo').textContent=(models.models.includes(models.embed)?'Модель готова. ':'Нужна модель '+(models.embed||'potion-multilingual-128M')+'. ')+state.vectors+' из '+state.total+' фрагментов обработаны.';
+ $('embedInfo').textContent=(state.embed_ready?'Qwen3 Embedding 8B · Q8_0. ':'Установи Qwen3 Embedding 8B через InstallEmbedding.cmd. ')+state.vectors+' из '+state.total+' фрагментов доступны для поиска по смыслу.';
  $('synth').parentNode.title=models.models.includes(models.chat)?'Сводка Qwen':'Выдержки с переводом';
  $('chatInfo').textContent=models.models.includes(models.chat)?'Модель готова: '+models.chat:'Доступны выдержки с переводом и ссылками на источники.';
  $('semantic').parentNode.title=$('semantic').disabled?'Настройки поиска → Построить смысловой индекс':'Поиск по смыслу и словам';

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import platform
 import sqlite3
+import sys
 from statistics import median, mean
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -202,7 +203,7 @@ def run(split, modes):
     semantic = any(m.startswith('hybrid') for m in modes)
     with snapshot(revisions, semantic) as (ids, spans, times):
         report = dict(**metadata, split=split, python=platform.python_version(),
-                      sqlite=sqlite3.sqlite_version, platform=platform.platform(),
+                      sqlite=sqlite3.sqlite_version, platform=sys.platform,
                       engine_sha256=sha(Path(engine.__file__).read_bytes()),
                       runner_sha256=sha(Path(__file__).read_bytes()),
                       encoder=engine.embedding_version() if semantic else None,

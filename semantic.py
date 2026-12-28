@@ -1,48 +1,54 @@
-"""Multilingual Model2Vec inference on CUDA, with bounded batch memory."""
-import gpu
-import cupy as cp
-import numpy as np
-from tokenizers import Tokenizer
-from safetensors import safe_open
-from pathlib import Path
-from functools import lru_cache
-from threading import Lock
+"""Local Qwen3 embeddings. Only queries receive a retrieval instruction."""
+import hashlib
+import json
+import re
 
-load_lock = Lock()
+NAME = 'qwen3-embedding:8b-q8_0'
+DIMENSION = 4096
+BYTES = DIMENSION * 4
+CONTEXT = 2048
+BATCH = 8
+INSTRUCTION = 'Instruct: Retrieve passages from books that answer the question.\nQuery: '
 
-folder = Path(__file__).parent / "models/potion"
-name = "potion-multilingual-128M"
 
-@lru_cache(maxsize=1)
-def load(version):
-    tokenizer = Tokenizer.from_file(str(folder/"tokenizer.json"))
-    with safe_open(str(folder/"model.safetensors"), framework="numpy") as f:
-        # Finish the upload before closing the memory-mapped weights. The first
-        # load can run in the background indexer or in a search request.
-        matrix = cp.asarray(f.get_tensor("embeddings"),blocking=True)
-    return tokenizer, matrix
+def version(tags):
+    """Bind the index to the model manifest and the complete encoding contract."""
+    matches = [m for m in tags if isinstance(m, dict) and m.get('name') == NAME]
+    if len(matches) != 1:
+        return None
+    item = matches[0]
+    details = item.get('details')
+    digest = item.get('digest')
+    if (item.get('remote_model') or item.get('remote_host') or item.get('model', NAME) != NAME
+            or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)
+            or not isinstance(details, dict) or details.get('family') != 'qwen3'
+            or details.get('quantization_level') != 'Q8_0'):
+        return None
+    contract = json.dumps([digest, DIMENSION, CONTEXT, INSTRUCTION, 'float32-le-l2-v1'])
+    return NAME + ':' + hashlib.sha256(contract.encode()).hexdigest()
 
-def encode(texts):
-    with load_lock:
-        from engine import embedding_version
-        tokenizer, matrix = load(embedding_version())
-    rows = tokenizer.encode_batch(texts, add_special_tokens=False)
-    ids = [[i for i in row.ids if i != tokenizer.token_to_id("<unk>")] or [0] for row in rows]
-    offsets = np.cumsum([0]+[len(row) for row in ids],dtype=np.int32)
-    tokens = cp.asarray(np.fromiter((i for row in ids for i in row),dtype=np.int32))
-    # One CUDA thread per output coordinate. Avoid materializing all token vectors.
-    pool = cp.RawKernel("""
-    extern "C" __global__ void pool(const float *table, const int *ids,
-                                    const int *starts, float *out) {
-        int row = blockIdx.x;
-        int col = threadIdx.x;
-        float value = 0;
-        for (int k = starts[row]; k < starts[row+1]; ++k)
-            value += table[ids[k]*256+col];
-        out[row*256+col] = value;
-    }
-    ""","pool")
-    vectors = cp.empty((len(ids),256),dtype=cp.float32)
-    pool((len(ids),),(256,),(matrix,tokens,cp.asarray(offsets),vectors))
-    vectors /= cp.maximum(cp.sqrt((vectors*vectors).sum(axis=1,keepdims=True)),1e-12)
-    return vectors.get()
+
+def encode(texts, *, query=False):
+    import numpy as np
+    import engine
+    from llm.gateway import local_slot
+
+    if not texts or any(not isinstance(text, str) or not text.strip() for text in texts):
+        raise ValueError('Нужен непустой текст для построения векторов.')
+    inputs = [INSTRUCTION + text for text in texts] if query else list(texts)
+    request = dict(model=NAME, input=inputs, truncate=False, options={'num_ctx': CONTEXT})
+    with local_slot:
+        response = engine.ollama('embed', request, timeout=600)
+    if not isinstance(response, dict) or response.get('model') != NAME or response.get('error'):
+        raise ValueError('Ollama вернул ответ другой модели или ошибку.')
+    rows = response.get('embeddings')
+    if not isinstance(rows, list) or len(rows) != len(inputs) or any(
+            not isinstance(row, list) or len(row) != DIMENSION
+            or any(type(x) not in (int, float) for x in row) for row in rows):
+        raise ValueError('Неверное число или размерность векторов Qwen.')
+    with np.errstate(over='ignore', invalid='ignore'):
+        matrix = np.asarray(rows, dtype='<f4')
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    if not np.isfinite(norms).all() or (norms == 0).any():
+        raise ValueError('Qwen вернул нулевой или некорректный вектор.')
+    return matrix / norms

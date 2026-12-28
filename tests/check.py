@@ -54,11 +54,9 @@ class Tests(unittest.TestCase):
             '[Биология и биохимия]\ncell = клетка\n[Программирование и данные]\ncell = ячейка\n',encoding='utf8')
         self.enterContext(patch.object(offline,'root',path))
         self.enterContext(patch.object(e,'term_index',e.build_term_index()))
-        from types import SimpleNamespace
-        previous=sys.modules.get('semantic')
-        sys.modules['semantic']=SimpleNamespace(encode=vectors)
-        if previous is None:self.addCleanup(sys.modules.pop,'semantic')
-        else:self.addCleanup(sys.modules.__setitem__,'semantic',previous)
+        self.enterContext(patch.object(e,'make_vectors',side_effect=vectors))
+        self.enterContext(patch.object(e.encoder,'BYTES',8))
+        self.enterContext(patch('local_server.start'))
         self.enterContext(patch.object(e,'embedding_version',return_value='synthetic'))
         self.enterContext(patch.object(e,'models',return_value={e.EMBED:'synthetic',e.CHAT:'test-2'}))
         self.enterContext(patch.object(e,'OLLAMA','disabled://unplanned/'))
@@ -146,7 +144,8 @@ class Tests(unittest.TestCase):
                 if semantic and q in ('ослепление','маскировка'):
                     self.assertTrue(items)
                 if semantic and q=='sample variance':
-                    self.assertFalse(items)
+                    # The old Potion threshold no longer filters the nearest in-scope hit.
+                    self.assertEqual([x['matched'] for x in items], [['сходство']])
         self.assertFalse(e.retrieval("дисперсия",[1000000],True)["items"])
 
     def test_sync_books(self):
