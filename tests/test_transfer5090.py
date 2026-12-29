@@ -92,9 +92,15 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(transfer.find_models(), self.path.parent/'worker-models')
 
     def test_bf16_documents_q4_queries(self):
+        self.check_pair('BF16', transfer.semantic.BF16_PREFIX)
+
+    def test_f16_documents_q4_queries(self):
+        self.check_pair('F16', transfer.semantic.F16_PREFIX)
+
+    def check_pair(self, precision, prefix):
         import engine
         remote = [dict(name='other:latest', digest='c'*64,
-                       details={'family': 'qwen3', 'quantization_level': 'BF16'})]
+                       details={'family': 'qwen3', 'quantization_level': precision})]
         local = [dict(name=transfer.semantic.NAME, digest='a'*64,
                       details={'family': 'qwen3', 'quantization_level': 'Q4_K_M'})]
         info = {'general.basename': 'Qwen3-Embedding', 'qwen3.embedding_length': 4096,
@@ -105,7 +111,7 @@ class TransferTest(unittest.TestCase):
 
         version = transfer.semantic.version(remote, name='other:latest', quantization=None)
         profile = transfer.document_profile(version, request)
-        self.assertTrue(profile.startswith(transfer.semantic.BF16_PREFIX))
+        self.assertTrue(profile.startswith(prefix))
         info['general.basename'] = 'another encoder'
         self.assertEqual(transfer.document_profile(version, request), version)
         self.db.execute('UPDATE chunks SET vec=?', (self.vector.tobytes(),))
@@ -129,3 +135,26 @@ class TransferTest(unittest.TestCase):
         self.path.write_bytes(data)
         with self.assertRaises(ValueError):
             transfer.paired_profile(self.path, local)
+
+    def test_nan_split_and_retry(self):
+        attempts = []
+        def request(endpoint, body):
+            inputs = body['input']
+            attempts.append(inputs)
+            if 'два' in inputs and body['options'].get('num_batch') != 32:
+                raise RuntimeError('failed to encode response: json: unsupported value: NaN')
+            return {'model': 'model', 'embeddings': [
+                np.roll(self.vector, int(text == 'два')).tolist() for text in inputs]}
+
+        batch = [(1, 'один'), (7, 'два')]
+        result = transfer.encode_batch(batch, 'model', request)
+        self.assertEqual(result.argmax(axis=1).tolist(), [0, 1])
+        self.assertEqual(attempts, [['один', 'два'], ['один'], ['два'], ['два'], ['два']])
+        with self.assertRaisesRegex(ValueError, 'фрагмента 7'):
+            transfer.encode_batch(batch[1:], 'model', self.fail_nan)
+        with self.assertRaisesRegex(RuntimeError, 'GPU'):
+            transfer.encode_batch(batch, 'model', unittest.mock.Mock(side_effect=RuntimeError('GPU')))
+
+    @staticmethod
+    def fail_nan(endpoint, body):
+        raise RuntimeError('json: unsupported value: NaN')

@@ -24,16 +24,21 @@ MAGIC = b'Polka5090-v1'
 
 
 BF16_MAGIC = b'Polka5090-bf16-v2'
+F16_MAGIC = b'Polka5090-fp16-v2'
+FORMATS = {'BF16': (semantic.BF16_PREFIX, BF16_MAGIC), 'F16': (semantic.F16_PREFIX, F16_MAGIC)}
+PAIRED_MAGIC = (BF16_MAGIC, F16_MAGIC)
 
 
-def bf16_header(source_digest):
-    contract = semantic.encoding_contract(semantic.BF16_PREFIX + source_digest.hex())
-    return BF16_MAGIC + source_digest + hashlib.sha256(contract.encode()).digest()
+def paired_header(source_digest, prefix, magic):
+    contract = semantic.encoding_contract(prefix + source_digest.hex())
+    return magic + source_digest + hashlib.sha256(contract.encode()).digest()
 
 
 def header(model):
-    if model.startswith(semantic.BF16_PREFIX):
-        return bf16_header(bytes.fromhex(model[len(semantic.BF16_PREFIX):].split('|')[0]))
+    for prefix, magic in FORMATS.values():
+        if model.startswith(prefix):
+            digest = bytes.fromhex(model[len(prefix):].split('|')[0])
+            return paired_header(digest, prefix, magic)
     return MAGIC + hashlib.sha256(model.encode()).digest()
 
 
@@ -41,27 +46,34 @@ def document_profile(model, request):
     """Allow cross-precision retrieval only for the same Qwen3 Embedding 8B architecture."""
     name = model.rsplit(':', 1)[0]
     tags = request('tags')['models']
-    if semantic.version(tags, name=name, quantization='BF16') != model:
+    for precision, (prefix, _) in FORMATS.items():
+        if semantic.version(tags, name=name, quantization=precision) == model:
+            break
+    else:
         return model
     info = request('show', {'model': name}).get('model_info', {})
     if (info.get('general.basename') != 'Qwen3-Embedding'
             or info.get('qwen3.embedding_length') != semantic.DIMENSION
             or info.get('qwen3.block_count') != 36):
         return model
-    return semantic.BF16_PREFIX + hashlib.sha256(model.encode()).hexdigest()
+    return prefix + hashlib.sha256(model.encode()).hexdigest()
 
 
 def paired_profile(path, tags):
     with path.open('rb') as stream:
-        if stream.read(len(BF16_MAGIC)) != BF16_MAGIC:
+        magic = stream.read(len(BF16_MAGIC))
+        for prefix, marker in FORMATS.values():
+            if marker == magic:
+                break
+        else:
             return None
         digest = stream.read(32)
-        if len(digest) != 32 or stream.read(32) != bf16_header(digest)[-32:]:
-            raise ValueError('Повреждён заголовок BF16 или изменился формат эмбеддингов.')
+        if len(digest) != 32 or stream.read(32) != paired_header(digest, prefix, magic)[-32:]:
+            raise ValueError('Повреждён заголовок или изменился формат эмбеддингов.')
     local = semantic.version(tags)
     if not local:
         raise ValueError('Для запросов нужна локальная ' + semantic.NAME)
-    return semantic.BF16_PREFIX + digest.hex() + '|' + local
+    return prefix + digest.hex() + '|' + local
 
 
 def source(key, body):
@@ -74,7 +86,7 @@ def export(db, model, target):
     with temporary.open('wb') as out:
         signature = header(model)
         out.write(signature)
-        if signature.startswith(BF16_MAGIC):
+        if signature.startswith(PAIRED_MAGIC):
             checksum.update(signature)
         for key, body, vector in db.execute('SELECT id,body,vec FROM chunks ORDER BY id'):
             if not vector or len(vector) != semantic.BYTES:
@@ -90,7 +102,7 @@ def restore(db, model, path):
     checksum = hashlib.sha256()
     with path.open('rb') as stream:
         signature = header(model)
-        if signature.startswith(BF16_MAGIC):
+        if signature.startswith(PAIRED_MAGIC):
             checksum.update(signature)
         if stream.read(len(signature)) != signature:
             raise ValueError('Версия модели или формат файла не совпадает.')
@@ -193,7 +205,7 @@ def select_model(request, selected=None):
         choices[name] = item['details'].get('quantization_level', '')
     if not choices:
         raise ValueError(f'Нет локальной модели эмбеддингов Ollama на {semantic.DIMENSION} чисел.')
-    preferred = [name for name, fmt in choices.items() if fmt.upper() == 'BF16']
+    preferred = [name for name, fmt in choices.items() if fmt.upper() in FORMATS]
     if len(preferred) == 1:
         name = preferred[0]
     elif len(choices) == 1:
@@ -262,6 +274,40 @@ def gpu_check(request, name):
     raise RuntimeError('Модель не загружена полностью на GPU. См. worker.log.')
 
 
+def encode_batch(batch, name, request):
+    """Retry numerical errors only. Keep the original fragment boundaries and order."""
+    texts = [body for _, body in batch]
+
+    def attempt(size=None):
+        def transport(endpoint, payload):
+            payload['options']['num_batch'] = size
+            return request(endpoint, payload)
+
+        try:
+            return semantic.encode(texts, name=name, transport=request if size is None else transport)
+        except RuntimeError as error:
+            if 'unsupported value: NaN' not in str(error):
+                raise
+            raise semantic.InvalidEmbedding(str(error)) from error
+
+    try:
+        return attempt()
+    except semantic.InvalidEmbedding as error:
+        if len(batch) > 1:
+            middle = len(batch) // 2
+            print(f'NaN: проверяю фрагменты {batch[0][0]}–{batch[-1][0]} меньшими группами.', flush=True)
+            return np.concatenate([encode_batch(part, name, request)
+                                   for part in (batch[:middle], batch[middle:])])
+        key = batch[0][0]
+        print(f'NaN: повторяю фрагмент {key} отдельно с меньшим num_batch.', flush=True)
+        for size in (128, 32):
+            try:
+                return attempt(size)
+            except semantic.InvalidEmbedding:
+                continue
+        raise ValueError(f'NaN у фрагмента {key}. Прогресс сохранён в job.db. См. worker.log.') from error
+
+
 def calculate(db, model, request):
     name = model.rsplit(':', 1)[0]
     db.execute('CREATE TABLE IF NOT EXISTS profile(model TEXT)')
@@ -279,7 +325,7 @@ def calculate(db, model, request):
     while done < total:
         batch = db.execute('SELECT id,body FROM chunks WHERE id>? AND vec IS NULL ORDER BY id LIMIT ?',
                            (last, semantic.BATCH)).fetchall()
-        vectors = semantic.encode([body for _, body in batch], name=name, transport=request)
+        vectors = encode_batch(batch, name, request)
         completed = done + len(batch)
         if done == initial or completed == total or time.monotonic() - report >= 10:
             gpu_check(request, name)
@@ -306,7 +352,8 @@ def run():
         with server() as (request, selected):
             model = select_model(request, selected)
             profile = document_profile(model, request)
-            print('Документы BF16 / запросы Q4' if profile.startswith(semantic.BF16_PREFIX)
+            precision = 'F16' if profile.startswith(semantic.F16_PREFIX) else 'BF16'
+            print(f'Документы {precision} / запросы Q4' if profile.startswith(semantic.REMOTE_PREFIXES)
                   else 'Для запросов потребуется та же модель.', flush=True)
             calculate(db, model, request)
         export(db, profile, ROOT/RESULT)
@@ -321,7 +368,8 @@ def install():
     local_server.start()
     model = paired_profile(ROOT/RESULT, engine.local_models())
     if model:
-        print('Документы BF16 / запросы ' + semantic.NAME)
+        precision = 'F16' if model.startswith(semantic.F16_PREFIX) else 'BF16'
+        print(f'Документы {precision} / запросы ' + semantic.NAME)
     else:
         file = supplied_model()
         if file:

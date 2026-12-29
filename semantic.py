@@ -13,6 +13,12 @@ INSTRUCTION = 'Instruct: Retrieve passages from books that answer the question.\
 
 # The imported profile pins both the document encoder and the local query encoder.
 BF16_PREFIX = 'qwen3-embedding:8b-bf16/'
+F16_PREFIX = 'qwen3-embedding:8b-f16/'
+REMOTE_PREFIXES = (BF16_PREFIX, F16_PREFIX)
+
+
+class InvalidEmbedding(ValueError):
+    pass
 
 
 def encoding_contract(digest):
@@ -62,5 +68,5 @@ def encode(texts, *, query=False, name=NAME, transport=None):
         matrix = np.asarray(rows, dtype='<f4')
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     if not np.isfinite(norms).all() or (norms == 0).any():
-        raise ValueError('Сервер вернул нулевой или некорректный вектор.')
+        raise InvalidEmbedding('Сервер вернул нулевой или некорректный вектор.')
     return matrix / norms
